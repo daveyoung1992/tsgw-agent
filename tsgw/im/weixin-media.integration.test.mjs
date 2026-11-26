@@ -44,17 +44,13 @@ async function fixture(t, options = {}) {
   const bot = { id: "wx", channel: "weixin", name: "WX", cwd: directory, enabled: true, allowedUserIds: [], allowedChatIds: [],
     credentials: { token: "private-token", accountId: "bot@im.bot", ownerUserId: owner, baseUrl: "https://ilinkai.weixin.qq.com/" } };
   await store.update((state) => state.bots.push(bot));
-  const prompts = [], sent = [], uploads = [], calls = [], stopped = [];
-  let polls = 0, pushUpdate, uploadSignal, sending;
+  const prompts = [], sent = [], uploads = [], calls = [];
+  let polls = 0, uploadSignal;
   const fetchImpl = async (input, init) => {
     const url = new URL(input);
     calls.push({ url, headers: new Headers(init.headers) });
     if (url.pathname.endsWith("getupdates")) {
       if (++polls === 1) return json({ msgs: [incoming], get_updates_buf: "first-cursor" });
-      if (polls === 2) return new Promise((resolve, reject) => {
-        pushUpdate = (message) => resolve(json({ msgs: [message], get_updates_buf: "second-cursor" }));
-        init.signal.addEventListener("abort", () => reject(new DOMException("stopped", "AbortError")), { once: true });
-      });
       return blocked(init.signal);
     }
     if (url.hostname.endsWith("cdn.weixin.qq.com")) {
@@ -78,10 +74,9 @@ async function fixture(t, options = {}) {
   };
   const host = {
     async list() { return []; }, async exists(id) { return id === "session"; }, async create() { return "session"; },
-    async stop(id) { stopped.push(id); sending?.abort(); },
     async notify(handle, _cwd, input) {
       prompts.push({ handle, ...input });
-      sending = new AbortController();
+      const sending = new AbortController();
       const completion = (async () => {
         for (const attachment of input.attachments) assert.deepEqual(await readFile(attachment.path), attachment.type === "image" ? image : document);
         const items = [{ type: "text", text: "已完成" }, ...input.attachments.map(({ type, path }) => ({ type, path }))];
@@ -93,8 +88,7 @@ async function fixture(t, options = {}) {
   const runtime = new ImRuntime(store, host, (config) => createWeixinDriver({ ...config, fetchImpl, mediaDirectory: join(directory, "media") }));
   t.after(() => runtime.stop());
   await runtime.start();
-  return { runtime, directory, prompts, sent, uploads, calls, stopped, getUploadSignal: () => uploadSignal,
-    push: (message) => pushUpdate(message) };
+  return { runtime, directory, prompts, sent, uploads, calls, getUploadSignal: () => uploadSignal };
 }
 
 test("real runtime and Weixin driver decrypt inbound media, retain quote/transcript and send explicit tool attachments to the same chat", async (t) => {
@@ -126,14 +120,14 @@ test("real runtime and Weixin driver decrypt inbound media, retain quote/transcr
   assert.equal((await f.runtime.snapshot()).bots[0].status.state, "connected");
 });
 
-test("a Stop received while CDN upload is pending aborts the upload and prevents a late attachment send", async (t) => {
+test("stopping the bot aborts a pending CDN upload and prevents a late attachment send", async (t) => {
   const f = await fixture(t, { blockUpload: true });
   await until(() => f.getUploadSignal());
-  f.push({ ...incoming, message_id: "stop", item_list: [{ type: 1, text_item: { text: "/stop" } }] });
-  await until(() => f.stopped.length === 1 && f.sent.length === 2);
+  await f.runtime.stop("wx");
   assert.ok(f.getUploadSignal().aborted);
+  assert.equal(f.sent.length, 1);
   assert.equal(f.sent.filter((message) => message.item_list[0].type !== 1).length, 0);
   assert.equal(f.uploads.length, 1);
   assert.equal(f.prompts.length, 1);
-  assert.equal((await f.runtime.snapshot()).bots[0].status.state, "connected");
+  assert.equal((await f.runtime.snapshot()).bots[0].status.state, "stopped");
 });

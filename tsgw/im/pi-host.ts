@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import { isOrdinarySession, listSessionCatalog, projectSessions, sessionDirectoryKey, withNotificationAdmission, type NotificationWrapper } from "../session-management";
-import type { AgentSessionWrapper } from "../../lib/rpc-manager";
+import { listSessionCatalog, projectSessions, sessionDirectoryKey, withNotificationAdmission, type NotificationWrapper } from "../session-management";
 import type { SessionInfo } from "../../lib/types";
 import type { ImSessionHost } from "./host-types";
 import { makeImNotification, type ImReplyHandle } from "./notification";
 
-type Wrapper = NotificationWrapper & Pick<AgentSessionWrapper, "send">
-  & { inner: Pick<AgentSession, "sendCustomMessage"> };
+type Wrapper = NotificationWrapper & { inner: Pick<AgentSession, "sendCustomMessage"> };
 
 export interface PiHostAccess {
   list(): Promise<SessionInfo[]>;
@@ -66,11 +64,6 @@ export function createPiSessionHost(access: PiHostAccess = defaultAccess): ImSes
       return withNotificationAdmission(target, { signal }, () => ({
         completion: target.inner.sendCustomMessage(notification, { triggerTurn: true, deliverAs: "followUp" }),
       }));
-    },
-    async stop(id) {
-      const wrapper = await access.get(id);
-      if (!wrapper?.isAlive() || !(await access.list()).some((session) => session.id === id && isOrdinarySession(session))) return;
-      await wrapper.send({ type: "abort" });
     },
   };
 }

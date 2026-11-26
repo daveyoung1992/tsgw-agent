@@ -51,7 +51,7 @@ async function fixture(t, options = {}) {
   let config;
   let sendCount = 0;
   const host = {
-    async exists() { return true; }, async create() { return "session"; }, async list() { return []; }, async stop() {},
+    async exists() { return true; }, async create() { return "session"; }, async list() { return []; },
     async notify(...args) { return { completion: options.notify ? options.notify(...args) : Promise.resolve() }; },
   };
   const factory = (value) => {

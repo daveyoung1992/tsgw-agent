@@ -9,10 +9,9 @@ const { createPiSessionHost } = await createJiti(import.meta.url).import("./pi-h
 const row = (id, extra = {}) => ({ id, cwd: process.cwd(), firstMessage: id, ...extra });
 
 function fixture(rows = [row("main")]) {
-  const starts = [], calls = [], notifications = [];
+  const starts = [], notifications = [];
   const wrapper = {
     isAlive: () => true,
-    async send(value) { calls.push(value); },
     beginCustomMessageSubmission: () => () => {},
     acquirePromptAdmission: async () => () => {},
     prepareMcpForRun: async () => true,
@@ -24,7 +23,7 @@ function fixture(rows = [row("main")]) {
     async start(...args) { starts.push(args); return { session: wrapper, realSessionId: args[0].startsWith("__new__") ? "new" : args[0] }; },
     async resolvePath() { return "/session.jsonl"; }, async allowRoot() {}, async invalidateList() {},
   };
-  return { access, host: createPiSessionHost(access), wrapper, starts, calls, notifications };
+  return { access, host: createPiSessionHost(access), wrapper, starts, notifications };
 }
 
 test("catalogue and exists restrict the cwd and ordinary sessions, preserving forks", async () => {

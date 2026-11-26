@@ -29,7 +29,7 @@ async function setup(t, options = {}) {
   const legacy = { ...bot, id: "tg", channel: "telegram", credentials: { token: "legacy", username: "legacy" } };
   await store.update((s) => { s.bots.push(bot, legacy); });
   const sessions = new Set(["existing"]);
-  const created = [], notifications = [], sent = [], stopped = [];
+  const created = [], notifications = [], sent = [];
   let driver;
   const host = {
     async exists(id, project) { return cwd === project && sessions.has(id); },
@@ -38,7 +38,6 @@ async function setup(t, options = {}) {
       notifications.push({ handle, input, signal });
       return { completion: options.completion ?? Promise.resolve() };
     },
-    async stop(id) { stopped.push(id); },
   };
   const runtime = new ImRuntime(store, host, (config) => {
     assert.equal(config.bot.channel, "weixin");
@@ -53,7 +52,7 @@ async function setup(t, options = {}) {
   await runtime.start();
   const message = (id, text) => ({ id, text, chatId: "owner", senderId: "owner", isGroup: false });
   const receive = (id, text, prepare) => driver.onMessage(message(id, text), prepare);
-  return { runtime, store, file, cwd, bot, receive, created, notifications, sent, stopped, key: conversationKey(bot.id, message()) };
+  return { runtime, store, file, cwd, bot, receive, created, notifications, sent, key: conversationKey(bot.id, message()) };
 }
 
 test("two inbound messages reuse the first new binding without waiting for the model or sending an automatic reply", async (t) => {
@@ -82,7 +81,7 @@ test("existing bindings, local commands, and retired Telegram configuration use 
   assert.throws(() => parseImAction({ action: "add-telegram" }), /不支持/);
 });
 
-test("Stop discards pending notices and permits the next input after a cancelled creation", async (t) => {
+test("retired /stop text stays in the inbound queue without cancelling pending inputs", async (t) => {
   const { promise, resolve } = Promise.withResolvers();
   t.after(resolve);
   const f = await setup(t, { creating: () => promise });
@@ -90,12 +89,13 @@ test("Stop discards pending notices and permits the next input after a cancelled
   await until(() => f.created.length === 1);
   await f.receive("2", "second");
   await f.receive("3", "/stop");
-  await until(() => f.sent.length === 1);
-  await f.receive("4", "after stop");
   resolve();
-  await until(() => f.notifications.length === 1);
-  assert.deepEqual(f.notifications.map(({ input }) => input.text), ["after stop"]);
-  assert.equal((await f.store.read()).conversations[f.key].sessionId, "create-1");
+  await until(() => f.notifications.length === 3);
+  assert.deepEqual(f.created, ["create-0"]);
+  assert.deepEqual(f.notifications.map(({ input }) => input.text), ["first", "second", "/stop"]);
+  assert.ok(f.notifications.every(({ signal }) => !signal.aborted));
+  assert.deepEqual(f.sent, []);
+  assert.equal((await f.store.read()).conversations[f.key].sessionId, "create-0");
 });
 
 test("store preserves concurrent updates and refuses to replace corrupt files", async (t) => {

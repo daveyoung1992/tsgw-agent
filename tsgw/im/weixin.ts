@@ -108,7 +108,7 @@ export function createWeixinDriver(options: ImDriverOptions): ImDriver {
     const text = weixinInputText(items);
     if (!text && !items.some((item) => [2, 3, 4, 5].includes(Number(weixinRecord(item).type)))) return;
     const input: ImInbound = { id, chatId: senderId, senderId, text, isGroup: false };
-    // Admit before downloading so long-polling and /stop remain responsive.
+    // Queue preparation so media downloads do not block long-polling.
     await onMessage(input, (taskSignal) => prepareWeixinInput(input, items, (item) => downloadWeixinAttachment(item, {
       bot, fetchImpl, signal: taskSignal, mediaDirectory: options.mediaDirectory,
     }), taskSignal, bot.id));

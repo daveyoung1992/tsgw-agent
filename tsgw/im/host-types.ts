@@ -6,5 +6,4 @@ export interface ImSessionHost {
   exists(sessionId: string, cwd: string): Promise<boolean>;
   create(cwd: string): Promise<string>;
   notify(handle: ImReplyHandle, cwd: string, input: ImInbound, signal: AbortSignal): Promise<{ completion: Promise<void> }>;
-  stop(sessionId: string): Promise<void>;
 }

@@ -26,7 +26,6 @@ export function conversationKey(botId: string, message: Pick<ImInbound, "chatId"
 export class ImRuntime {
   private running = new Map<string, RunningBot>();
   private queues = new Map<string, Promise<void>>();
-  private chatWork = new Map<string, AbortController>();
 
   constructor(readonly store: ImStore, readonly host: ImSessionHost, private createDriver: ImDriverFactory) {}
 
@@ -192,34 +191,19 @@ export class ImRuntime {
     if (!fresh || botSignal.aborted) return;
     if (!this.queues.has(key)) entry.driver.setTyping?.(message, true);
     const previous = this.queues.get(key) ?? Promise.resolve();
-    let task: Promise<void>;
-    let work: AbortController | undefined;
-    if (/^\/stop(?:\s|$)/i.test(message.text)) {
-      this.chatWork.get(key)?.abort();
-      this.chatWork.delete(key);
-      const stopping = this.stopConversation(key, botSignal).then((text) => this.sendNotice(entry, message, text, botSignal))
-        .catch((error) => this.inboundFailed(entry, message, botSignal, error));
-      // New input waits for Stop as well as a cancelled creation/preparation to unwind.
-      task = Promise.all([previous, stopping]).then(() => undefined);
-    } else {
-      work = this.chatWork.get(key) ?? new AbortController();
-      this.chatWork.set(key, work);
-      const signal = AbortSignal.any([botSignal, work.signal]);
-      task = previous.then(async () => {
-        if (signal.aborted) return;
-        try {
-          const input = prepare ? await prepare(signal) : message;
-          signal.throwIfAborted();
-          await this.process(entry, key, message, input, signal);
-        } catch (error) {
-          await this.inboundFailed(entry, message, signal, error);
-        }
-      });
-    }
+    const task = previous.then(async () => {
+      if (botSignal.aborted) return;
+      try {
+        const input = prepare ? await prepare(botSignal) : message;
+        botSignal.throwIfAborted();
+        await this.process(entry, key, message, input, botSignal);
+      } catch (error) {
+        await this.inboundFailed(entry, message, botSignal, error);
+      }
+    });
     const settled = task.catch((error) => this.inboundFailed(entry, message, botSignal, error)).finally(() => {
       if (this.queues.get(key) === settled) {
         this.queues.delete(key);
-        if (this.chatWork.get(key) === work) this.chatWork.delete(key);
         entry.driver.setTyping?.(message, false);
       }
     });
@@ -251,20 +235,12 @@ export class ImRuntime {
     await this.sendNotice(entry, message, "微信通知处理失败，请在 Web 会话中查看。", signal);
   }
 
-  private async stopConversation(key: string, signal: AbortSignal): Promise<string> {
-    const conversation = (await this.store.read()).conversations[key];
-    signal.throwIfAborted();
-    if (!conversation?.sessionId) return "当前对话还没有关联会话。";
-    await this.host.stop(conversation.sessionId);
-    return "已请求停止当前会话。";
-  }
-
   private async process(entry: RunningBot, key: string, message: ImInbound, input: ImInbound, signal: AbortSignal): Promise<void> {
     if (input.preparationError) return this.sendNotice(entry, message, input.preparationError, signal);
     const { bot } = entry;
     const [command, argument] = input.text.trim().split(/\s+/, 2);
     if (["/help", "/start"].includes(command.toLowerCase())) {
-      return this.sendNotice(entry, message, "直接发送文字继续当前项目会话。\n/status 查看关联\n/new 新建会话\n/sessions 列出项目会话\n/bind 会话ID 关联已有会话\n/stop 停止当前会话", signal);
+      return this.sendNotice(entry, message, "直接发送文字继续当前项目会话。\n/status 查看关联\n/new 新建会话\n/sessions 列出项目会话\n/bind 会话ID 关联已有会话", signal);
     }
     if (command === "/new") {
       await this.updateBinding(key, null, signal);
