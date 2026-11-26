@@ -11,7 +11,7 @@
 - 模块对外的 TypeScript API 统一经 `index.ts` 导出；外部调用使用 `@/tsgw/<模块名>`，模块内部可直接引用实现文件。公开入口不是导出全部内部文件的聚合器。
 - 按运行环境保留必要专用入口：CAT、login2 和 wakeups 的 Node-only helper 走 `server.ts`；CAT 的 `browser-init.ts`、`server-init.ts`、`next-config.mjs`、`global-error.tsx` 保持专用。Agent tracing 的初始化 policy 独立于 tracer 公共入口。
 - release 使用原生 CommonJS `index.js` 与 `index.d.ts`，外部 CLI/API 使用模块根路径或显式 `index.js`；不保留旧文件的转发壳。构建、归档与补传的 `.mjs` 脚本仍是显式命令入口。
-- 模块规则集中在各模块 `AGENTS.md`；用户行为、设计或操作文档按真实职责同模块存放，wakeups 设计位于 `docs/tsgw-wakeups-design.md`。根主题文档只保留 fork 薄索引；上游整合流程见 [整合指南](../docs/upstream.md)。以下命令均在项目根运行。
+- 模块规则集中在各模块 `AGENTS.md`；用户行为、设计或操作文档按真实职责同模块存放，wakeups 设计位于 `docs/tsgw-wakeups-design.md`。根主题文档只保留 fork 薄索引。以下命令均在项目根运行。
 - 每项规则或操作只保留一处正式来源，其余位置使用摘要和链接。文档不超过 500 行；正文维护当前行为、关键取舍、操作步骤和仍有效的限制，已完成计划、逐轮审阅/验收、旧授权及临时证据交由 Git、CI 和会话历史承载，不另建版本台账或归档副本。
 
 | 模块 | 公共 API / 专用入口 | 正式文档 |

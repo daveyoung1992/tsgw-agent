@@ -29,7 +29,7 @@ npm test
 git push origin tsgw
 ```
 
-推送前整合远端 `tsgw` 的新增提交；上游同步按 [整合指南](../../docs/upstream.md) 执行。安装预览版使用 `npm install -g tsgw-agent@next`。
+推送前整合远端 `tsgw` 的新增提交。安装预览版使用 `npm install -g tsgw-agent@next`。
 
 稳定版先更新并提交 manifest 与 lock 的目标版本，再按名称推送标签：
 
