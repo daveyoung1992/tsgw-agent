@@ -1,12 +1,12 @@
 "use client";
 
 import { useMemo } from "react";
-import type { Locale } from "@/lib/i18n/types";
+import type { Locale, Translate } from "@/lib/i18n/types";
 import type { SessionInfo } from "@/lib/types";
 import { sessionRowTitle } from "@/components/SessionTree";
 import {
   DEBUG_POLL_FAILURE_KEYS, debugServerClock, formatAgo, shortDebugId,
-  type DebugServerReading, type DebugTitleOf, type Translate,
+  type DebugServerReading, type DebugTitleOf,
 } from "@/components/debug-panel-state";
 import { ResourceBoard } from "./ResourceBoard";
 import type { ResourceReadings } from "./resource-observer";
@@ -41,7 +41,7 @@ export function DebugPageView({ server, now, hidden, sessions, onCopy, copied, t
   const allGroups = useMemo(() => dashboardGroups(reply, sessions), [reply, sessions]);
   const groups = useMemo(() => filterDashboardGroups(allGroups, "held", "", "", "recent"), [allGroups]);
   const resident = new Set(reply?.sessions.map(session => session.sessionId));
-  const issues = Object.entries(resources).filter(([id]) => resident.has(id)).flatMap(([id, reading]) => dashboardIssues(reading.reply?.session?.sessionId === id ? reading.reply.session : null).map(issue => ({ ...issue, id: `${id}:${issue.id}`, source: titleOf(id) ?? shortDebugId(id) })));
+  const issues = Object.entries(resources).filter(([id]) => resident.has(id)).flatMap(([id, reading]) => dashboardIssues(reading.sample?.detail ?? null).map(issue => ({ ...issue, id: `${id}:${issue.id}`, source: titleOf(id) ?? shortDebugId(id) })));
   if (!server.failure && telemetry?.inFlightSince != null && now - telemetry.inFlightSince >= 2000) issues.push({ id: "slow-poll", kind: "slowPoll", tone: "warning", name: "", count: now - telemetry.inFlightSince, source: "" });
   const counts = dashboardCounts(reply, sessions, allGroups);
   const freshness = dashboardFreshness(server, now, hidden);

@@ -9,6 +9,7 @@ import {
   isApiRequestAllowed,
   isApiRequestHostAllowed,
 } from "@/lib/request-security";
+import { pageFramingHeaders } from "@/lib/frame-ancestors";
 import {
   isValidWebSessionToken,
   isValidBasicAuthorization,
@@ -26,13 +27,24 @@ function tooManyAttempts(retryAfterMs: number): NextResponse {
   });
 }
 
-export function proxy(request: NextRequest) {
-  return withCors(request, () => handleRequest(request), isApiRequestAllowed);
+function isApiPath(pathname: string): boolean {
+  return pathname === "/api" || pathname.startsWith("/api/");
 }
 
-function handleRequest(request: NextRequest) {
-  const isApiRequest = request.nextUrl.pathname === "/api"
-    || request.nextUrl.pathname.startsWith("/api/");
+export function proxy(request: NextRequest) {
+  const response = request.nextUrl.pathname === "/login2"
+    ? NextResponse.next()
+    : withCors(request, () => routeRequest(request), isApiRequestAllowed);
+  // Every page answer, the redirects and refusals included, says who may
+  // frame it; see lib/frame-ancestors.ts. API answers are not pages.
+  if (!isApiPath(request.nextUrl.pathname)) {
+    for (const [key, value] of pageFramingHeaders()) response.headers.set(key, value);
+  }
+  return response;
+}
+
+function routeRequest(request: NextRequest): NextResponse {
+  const isApiRequest = isApiPath(request.nextUrl.pathname);
   const isTrustedRequest = isApiRequest
     ? isApiRequestAllowed(request)
     : isApiRequestHostAllowed(request);
@@ -93,4 +105,4 @@ function handleRequest(request: NextRequest) {
   return NextResponse.next();
 }
 
-export const config = { matcher: ["/", "/login", "/debug", "/api/:path*"] };
+export const config = { matcher: ["/", "/login", "/login2", "/debug", "/api/:path*"] };

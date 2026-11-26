@@ -15,8 +15,9 @@ registerHooks({ load(url, context, nextLoad) {
 const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
-const { WakeupRow } = await jiti.import("./ui.tsx");
-const { mergeWakeupRows, showWakeupTrigger, wakeupCounts, wakeupStatusText, wakeupText } = await jiti.import("./ui-view.ts");
+const { I18nProvider } = await jiti.import("../../hooks/useI18n.tsx");
+const { WakeupPanelTrigger, WakeupRow } = await jiti.import("./ui.tsx");
+const { mergeWakeupRows, wakeupCounts, wakeupStatusText, wakeupText } = await jiti.import("./ui-view.ts");
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);
 const task = (id = "wakeup-1", patch = {}) => ({
@@ -26,11 +27,11 @@ const task = (id = "wakeup-1", patch = {}) => ({
 });
 const result = (items = [], patch = {}) => ({ items, nextCursor: null, health: { state: "ready", isOwner: true }, ...patch });
 
-test("entry is absent for an unused healthy session and present for terminal records or unhealthy storage", () => {
-  assert.equal(showWakeupTrigger([], { state: "ready", isOwner: true }), false);
-  for (const state of ["starting", "read_only", "paused", "storage_error"]) assert.equal(showWakeupTrigger([], { state, isOwner: false }), true);
-  assert.equal(showWakeupTrigger([task("old", { status: "run_settled" })]), true);
-  assert.equal(showWakeupTrigger([], undefined, true), true);
+test("the closed entry is available before any wakeup data loads", () => {
+  const html = renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(WakeupPanelTrigger, {
+    open: false, onToggle() {}, onClose() {}, panelHost: null,
+  })));
+  assert.match(html, /<button [^>]*aria-expanded="false"[^>]*aria-label="Wakeups"/);
 });
 
 test("counts describe observable activity and unknown outcomes without inventing task success", () => {
@@ -163,8 +164,7 @@ async function fixture(browser, bundle, css, { locale = "en", width = 1024, firs
   }, { locale, first });
   await page.addScriptTag({ content: bundle });
   await page.evaluate(() => window.renderWakeups({ sessionId: "fixture-session" }));
-  await page.waitForFunction(() => window.wakeupFixture.requests.length === 1);
-  await page.waitForFunction(() => !window.wakeupFixture.requests[0].signal.aborted);
+  await page.locator(".trigger").waitFor();
   return page;
 }
 const requestCount = page => page.evaluate(() => window.wakeupFixture.requests.length);
@@ -206,12 +206,12 @@ test("isolated browser exercises the production component with no real sessions"
         });
         const trigger = page.locator("button[data-compact=true]");
         await trigger.waitFor();
-        assert.equal(await trigger.getAttribute("aria-label"), "Wakeups · 1 · 1 active");
+        assert.equal(await trigger.getAttribute("aria-label"), "Wakeups");
         assert.equal(await trigger.locator(".triggerLabel").isVisible(), false);
         assert.ok(await page.getByRole("button", { name: "Files", exact: true }).evaluate(node => node.getBoundingClientRect().right <= innerWidth));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await trigger.click();
-        await page.getByRole("region", { name: /^Wakeups|^唤醒|^喚醒/ }).waitFor();
+        await page.getByRole("region", { name: "Wakeups · 1 · 1 active", exact: true }).waitFor();
       } finally { await page.close(); }
     });
     await t.test("global cleanup persists through refresh, ignores stale reads and retains unconfirmed records", async () => {
@@ -256,12 +256,12 @@ test("isolated browser exercises the production component with no real sessions"
       const page = await fixture(browser, bundle, css, { first: result([task("unknown", { status: "unknown" }), task("done", { status: "run_settled" })], { nextCursor: "older" }) });
       try {
         const trigger = page.locator(".trigger");
-        assert.equal(await trigger.getAttribute("aria-label"), "Wakeups · 2+ · 1 to verify !");
-        assert.equal(await trigger.locator(".badge").textContent(), "2+!");
         await trigger.click();
-        await page.getByRole("region", { name: /^Wakeups/ }).waitFor();
+        await page.getByRole("region", { name: "Wakeups · 2+ · 1 to verify !", exact: true }).waitFor();
         await trigger.click();
         assert.equal(await page.getByRole("region").count(), 0);
+        assert.equal(await trigger.getAttribute("aria-label"), "Wakeups · 2+ · 1 to verify !");
+        assert.equal(await trigger.locator(".badge").textContent(), "2+!");
         await trigger.click();
         await page.locator("#agents").click();
         await page.getByRole("region", { name: "Agents", exact: true }).waitFor();
@@ -275,24 +275,32 @@ test("isolated browser exercises the production component with no real sessions"
         assert.equal(await page.locator("dialog").count(), 0);
       } finally { await page.close(); }
     });
-    await t.test("closed panel reads once; refreshKey reads once; health faults expose an otherwise empty entry", async () => {
+    await t.test("empty entry discovers work from another session on reopen and shows storage warnings", async () => {
       const page = await fixture(browser, bundle, css, { first: result() });
       try {
+        const trigger = page.locator(".trigger");
+        await page.clock.runFor(10000);
+        assert.equal(await requestCount(page), 0);
+        await trigger.press("Enter");
+        await page.getByRole("region", { name: "Wakeups · 0", exact: true }).getByText("No wakeups.").waitFor();
+        await page.keyboard.press("Escape");
+        assert.equal(await requestCount(page), 1);
+        await page.evaluate(first => {
+          window.wakeupFixture.first = first;
+          window.renderWakeups({ sessionId: "fixture-session", refreshKey: 1 });
+        }, result([task("other", { sourceSessionId: "another-session" })], { health: { state: "storage_error", isOwner: true, reason: "fixture disk failure" } }));
         await page.clock.runFor(10000);
         assert.equal(await requestCount(page), 1);
-        assert.equal(await page.locator(".trigger").count(), 0);
-        await page.evaluate(() => {
-          window.wakeupFixture.first.health = { state: "storage_error", isOwner: true, reason: "fixture disk failure" };
-          window.renderWakeups({ sessionId: "fixture-session", refreshKey: 1 });
-        });
-        await page.getByRole("button", { name: /Wakeups/ }).waitFor();
+        await trigger.press("Space");
+        const panel = page.getByRole("region", { name: /^Wakeups/ });
+        await panel.getByText("Handoff other", { exact: true }).waitFor();
         assert.equal(await requestCount(page), 2);
-        await page.getByRole("button", { name: /Wakeups/ }).click();
-        await page.getByRole("region", { name: /^Wakeups|^唤醒|^喚醒/ }).waitFor();
-        assert.ok((await page.getByRole("region", { name: /^Wakeups|^唤醒|^喚醒/ }).innerText()).includes("Storage unavailable"));
-        assert.ok(!(await page.getByRole("region", { name: /^Wakeups|^唤醒|^喚醒/ }).innerText()).includes("fixture disk failure"));
-        await page.getByText("Storage details", { exact: true }).click();
-        assert.ok((await page.getByRole("region", { name: /^Wakeups|^唤醒|^喚醒/ }).innerText()).includes("fixture disk failure"));
+        await panel.getByText(/Storage unavailable/).waitFor();
+        assert.equal(await trigger.getAttribute("data-alert"), "true");
+        const diagnostics = panel.getByText("fixture disk failure", { exact: true });
+        assert.equal(await diagnostics.isVisible(), false);
+        await panel.getByText("Storage details", { exact: true }).click();
+        await diagnostics.waitFor();
       } finally { await page.close(); }
     });
     await t.test("polls only while open and visible; Escape restores focus and outside click keeps its target", async () => {
@@ -305,7 +313,15 @@ test("isolated browser exercises the production component with no real sessions"
         const opened = await requestCount(page);
         await page.clock.runFor(2500);
         await page.waitForFunction(count => window.wakeupFixture.requests.length === count + 1, opened);
-        await page.evaluate(() => window.setFixtureVisibility("hidden"));
+        await page.evaluate(() => { window.wakeupFixture.hold = true; });
+        await page.clock.runFor(2500);
+        await page.waitForFunction(() => window.wakeupFixture.pending.length === 1);
+        await page.evaluate(() => {
+          window.setFixtureVisibility("hidden");
+          window.wakeupFixture.hold = false;
+          window.renderWakeups({ sessionId: "fixture-session", refreshKey: 1 });
+        });
+        assert.equal(await page.evaluate(() => window.wakeupFixture.pending[0].signal.aborted), true);
         const hidden = await requestCount(page);
         await page.clock.runFor(10000);
         assert.equal(await requestCount(page), hidden);
@@ -416,6 +432,7 @@ test("isolated browser exercises the production component with no real sessions"
       try {
         await page.getByRole("button", { name: /Wakeups/ }).waitFor();
         await page.evaluate(() => { window.wakeupFixture.hold = true; window.renderWakeups({ sessionId: "fixture-session", refreshKey: 1 }); });
+        await page.locator(".trigger").click();
         await page.waitForFunction(() => window.wakeupFixture.pending.length === 1);
         await page.evaluate(() => {
           window.wakeupFixture.hold = false;
@@ -423,7 +440,6 @@ test("isolated browser exercises the production component with no real sessions"
           window.renderWakeups({ sessionId: "fixture-session", refreshKey: 2 });
         });
         await page.waitForFunction(() => window.wakeupFixture.pending[0].signal.aborted);
-        await page.getByRole("button", { name: /Wakeups/ }).click();
         await page.getByText("New refresh", { exact: true }).waitFor();
         await page.evaluate(old => window.wakeupFixture.pending[0].resolve(new Response(JSON.stringify(old))), result([task("stale", { summary: "STALE MUST NOT LAND" })]));
         await settle(page);
@@ -444,7 +460,7 @@ test("isolated browser exercises the production component with no real sessions"
         await page.locator(".trigger").click();
         await page.getByText("No wakeups.", { exact: true }).waitFor();
         await page.keyboard.press("Escape");
-        assert.equal(await page.locator(".trigger").count(), 0);
+        assert.equal(await page.locator(".trigger").getAttribute("aria-expanded"), "false");
       } finally { await page.close(); }
     });
     await t.test("English and both Chinese locales fit phone/tablet panels and let keyboard focus leave", async () => {

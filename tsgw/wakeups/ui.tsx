@@ -7,7 +7,7 @@ import { isPlainActivation, sessionDeepLink } from "@/lib/session-links";
 import type { Locale } from "@/lib/i18n/types";
 import type { WakeupHealth, WakeupQueryItem, WakeupQueryResult } from "./types";
 import { canClearWakeup } from "./cleanup";
-import { compareWakeupCreation, mergeWakeupRows, showWakeupTrigger, wakeupCounts, wakeupStatusText, wakeupText, wakeupTime } from "./ui-view";
+import { compareWakeupCreation, mergeWakeupRows, wakeupCounts, wakeupStatusText, wakeupText, wakeupTime } from "./ui-view";
 import styles from "./ui.module.css";
 
 const POLL_MS = 2500;
@@ -36,12 +36,13 @@ function useWakeupList(refreshKey: string | number | undefined, open: boolean) {
   }, []);
 
   useEffect(() => {
+    if (!open) return;
     let alive = true;
     let current: AbortController | undefined;
     let busy = false;
     const cancel = () => { current?.abort(); current = undefined; busy = false; };
     const read = async (more = false) => {
-      if (!alive || busy || snapshot.current.clearing || (more && !snapshot.current.nextCursor)) return;
+      if (!alive || document.visibilityState === "hidden" || busy || snapshot.current.clearing || (more && !snapshot.current.nextCursor)) return;
       const controller = new AbortController();
       current = controller;
       busy = true;
@@ -79,27 +80,23 @@ function useWakeupList(refreshKey: string | number | undefined, open: boolean) {
       }
     };
     actions.current = { read: (more) => { void read(more); }, cancel: () => { cancel(); update({ loading: false }); } };
-    void read();
-    return () => { alive = false; cancel(); actions.current = null; };
-  }, [refreshKey, update]);
-
-  useEffect(() => {
-    if (!open) return;
     let interval: ReturnType<typeof setInterval> | undefined;
     const visible = () => {
       clearInterval(interval);
       if (document.visibilityState === "hidden") { actions.current?.cancel(); return; }
-      actions.current?.read();
-      interval = setInterval(() => actions.current?.read(), POLL_MS);
+      void read();
+      interval = setInterval(() => { void read(); }, POLL_MS);
     };
     visible();
     document.addEventListener("visibilitychange", visible);
     return () => {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", visible);
+      alive = false;
       actions.current?.cancel();
+      actions.current = null;
     };
-  }, [open, refreshKey]);
+  }, [open, refreshKey, update]);
 
   const clear = async (wakeupId: string) => {
     if (snapshot.current.clearing) return;
@@ -240,19 +237,18 @@ function WakeupPanel({ refreshKey, onOpenResponse, compact, open, onToggle, onCl
     };
   }, [open, panelHost, close, onClose]);
 
-  if (!open && !showWakeupTrigger(data.items, data.health, data.failed)) return null;
   const counts = wakeupCounts(data.items);
   const countLabel = [counts.active ? `${counts.active} ${wakeupText(locale, "active")}` : "", counts.unknown ? `${counts.unknown} ${wakeupText(locale, "verify")}` : ""].filter(Boolean).join(" · ");
   const hasAlert = data.failed || (data.health && data.health.state !== "ready") || data.items.some(item => item.unsaved || item.status === "unknown" || (item.status === "pending" && !item.armed));
-  const quantity = `${data.items.length}${data.nextCursor ? "+" : ""}`;
-  const label = `${wakeupText(locale, "title")} · ${quantity}${countLabel ? ` · ${countLabel}` : ""}${hasAlert ? " !" : ""}`;
+  const quantity = data.health ? `${data.items.length}${data.nextCursor ? "+" : ""}` : "";
+  const label = [wakeupText(locale, "title"), quantity, countLabel].filter(Boolean).join(" · ") + (hasAlert ? " !" : "");
   return <>
     <button type="button" ref={trigger} className={styles.trigger} aria-expanded={open} aria-controls={open ? id : undefined}
       aria-label={label} title={label} data-compact={compact || undefined} data-alert={hasAlert || undefined}
       data-active={counts.active > 0 || undefined} onClick={onToggle}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M8 2H4v4M16 2h4v4" /></svg>
       <span className={styles.triggerLabel}>{wakeupText(locale, "title")}</span>
-      <span className={styles.badge} aria-hidden="true">{quantity}{hasAlert ? "!" : ""}</span>
+      {(quantity || hasAlert) && <span className={styles.badge} aria-hidden="true">{quantity}{hasAlert ? "!" : ""}</span>}
     </button>
     {open && panelHost && createPortal(<section id={id} ref={panel} className={styles.panel} role="region" aria-labelledby={`${id}-title`}>
       <header className={styles.header}><h2 id={`${id}-title`}>{label}</h2>
@@ -263,7 +259,7 @@ function WakeupPanel({ refreshKey, onOpenResponse, compact, open, onToggle, onCl
         <p className={styles.semantics}>{wakeupText(locale, "semantics")}</p>
         {data.failed && <p className={styles.notice} role="status">{wakeupText(locale, "readFailed")} <button type="button" onClick={data.refresh}>{wakeupText(locale, "retry")}</button></p>}
         {data.clearFailed && <p className={styles.notice} role="status">{wakeupText(locale, "clearFailed")} <button type="button" onClick={data.refresh}>{wakeupText(locale, "retry")}</button></p>}
-        {!data.items.length && !data.failed && <p role="status">{wakeupText(locale, data.loading ? "loading" : "empty")}</p>}
+        {!data.items.length && !data.failed && <p role="status">{wakeupText(locale, data.health ? "empty" : "loading")}</p>}
         <ul className={styles.list}>{data.items.map(item => <WakeupRow key={item.wakeupId} item={item} locale={locale} onOpenResponse={onOpenResponse} onNavigate={close}
           onClear={id => { void data.clear(id); }} clearing={data.clearing === item.wakeupId}
           clearDisabled={data.clearing !== null || data.health?.state !== "ready" || !data.health.isOwner} />)}</ul>

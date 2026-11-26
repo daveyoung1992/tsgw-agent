@@ -1,6 +1,6 @@
 import type { DebugSnapshotResponse } from "@/lib/debug-types";
-import type { Locale } from "@/lib/i18n/types";
-import { DEBUG_SOURCE_KIND_KEYS, formatCountdown, formatDebugDuration, joinParts, shortDebugId, type DebugServerClock, type Translate } from "@/components/debug-panel-state";
+import type { Locale, Translate } from "@/lib/i18n/types";
+import { DEBUG_SOURCE_KIND_KEYS, formatCountdown, formatDebugDuration, joinParts, shortDebugId, type DebugServerClock } from "@/components/debug-panel-state";
 import { debugPageText } from "./messages";
 import styles from "./DebugPageView.module.css";
 

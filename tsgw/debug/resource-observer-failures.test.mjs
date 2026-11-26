@@ -13,9 +13,9 @@ test("one ID's failure retains only that ID's success, time and failure counters
   answer(h.debug.at(-1), {}, 503);
   await flush();
   assert.equal(h.resources.length, callbacks + 1);
-  assert.equal(h.cache.a.reply, before.a.reply);
-  assert.equal(h.cache.a.receivedAt, 2000);
-  assert.equal(h.cache.a.reply.now, 3000);
+  assert.equal(h.cache.a.sample, before.a.sample);
+  assert.equal(h.cache.a.sample.receivedAt, 2000);
+  assert.equal(h.cache.a.sample.serverNow, 3000);
   assert.equal(h.cache.a.failure.kind, "http");
   assert.equal(h.cache.a.failure.status, 503);
   assert.equal(h.cache.a.failure.at, 8090);
@@ -48,7 +48,7 @@ test("A success then B failure keeps global roster/totals stale without borrowin
   const aGlobal = h.readings.at(-1);
   const catalogs = [...h.catalogs];
   assert.equal(aGlobal.reply.session, null);
-  assert.equal(aResource.reply.session.sessionId, "a");
+  assert.equal(aResource.sample.detail.sessionId, "a");
   assert.equal(aGlobal.receivedAt, 2140);
   assert.equal(aGlobal.roundTripMs, 140);
 
@@ -74,12 +74,11 @@ test("A success then B failure keeps global roster/totals stale without borrowin
   assert.equal(failed.consecutiveFailures, 1);
   assert.deepEqual(Object.keys(h.cache), ["a", "b", "c"]);
   assert.equal(h.cache.a, aResource);
-  assert.equal(h.cache.a.reply.session.sessionId, "a");
-  assert.equal(h.cache.b.reply, null, "B still has no observed detail");
-  assert.equal(h.cache.b.receivedAt, null);
+  assert.equal(h.cache.a.sample.detail.sessionId, "a");
+  assert.equal(h.cache.b.sample, null, "B still has no observed detail");
   assert.deepEqual(h.cache.b.failure, failed.failure);
   assert.equal(h.cache.b.requests, 1);
-  assert.equal(h.cache.c.reply, null);
+  assert.equal(h.cache.c.sample, null);
   assert.deepEqual(h.catalogs, catalogs);
   assert.equal(aReply.session.sessionId, "a", "global sanitizing must not mutate the resource reply");
 
@@ -92,8 +91,8 @@ test("A success then B failure keeps global roster/totals stale without borrowin
   assert.equal(recovered.requests, 4);
   assert.equal(recovered.failures, 1);
   assert.equal(recovered.consecutiveFailures, 0);
-  assert.equal(h.cache.c.reply.session.sessionId, "c");
-  assert.equal(h.cache.b.reply, null);
+  assert.equal(h.cache.c.sample.detail.sessionId, "c");
+  assert.equal(h.cache.b.sample, null);
   assert.equal(h.cache.b.failure.kind, "http", "C recovery cannot clear B's own failure");
   h.observer.dispose();
 });
@@ -133,20 +132,18 @@ test("first detail failure is still unobserved; null/mismatched detail cannot po
   h.pollAt(2000);
   answer(h.debug.at(-1), {}, 500);
   await flush();
-  assert.equal(h.cache.a.reply, null);
-  assert.equal(h.cache.a.receivedAt, null);
+  assert.equal(h.cache.a.sample, null);
   assert.equal(h.cache.a.failure.kind, "http");
   h.pollAt(4000);
   answer(h.debug.at(-1), snapshot(["a", "b", "c"], "wrong-id"));
   await flush();
-  assert.equal(h.cache.b.reply, null);
-  assert.equal(h.cache.b.receivedAt, null);
+  assert.equal(h.cache.b.sample, null);
   assert.equal(h.cache.b.failure.kind, "invalid");
   assert.equal(h.cache["wrong-id"], undefined);
   h.pollAt(6000);
   answer(h.debug.at(-1), snapshot(["a", "b", "c"]));
   await flush();
-  assert.equal(h.cache.c.reply, null);
+  assert.equal(h.cache.c.sample, null);
   assert.equal(h.cache.c.failure.kind, "invalid");
   await tick(h, 8000);
   const old = h.cache.a;
@@ -155,8 +152,8 @@ test("first detail failure is still unobserved; null/mismatched detail cannot po
   h.pollAt(14000);
   answer(h.debug.at(-1), snapshot(["a", "b", "c"], "b"));
   await flush();
-  assert.equal(h.cache.a.reply, old.reply);
-  assert.equal(h.cache.a.receivedAt, old.receivedAt);
+  assert.equal(h.cache.a.sample, old.sample);
+  assert.equal(h.cache.a.sample.receivedAt, old.sample.receivedAt);
   assert.equal(h.cache.a.failure.kind, "invalid");
   h.observer.dispose();
 });

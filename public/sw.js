@@ -4,6 +4,7 @@ const STATIC_CACHE = `${CACHE_PREFIX}-static-${CACHE_VERSION}`;
 const OFFLINE_URL = "/offline.html";
 const PRECACHE_URLS = [
   OFFLINE_URL,
+  "/icons/icon-192.png", // Used by offline.html.
   "/icons/pi-blocks.svg",
   "/icons/pi-blocks-180.png",
 ];

@@ -17,14 +17,14 @@
 | --- | --- | --- |
 | `app/login2/page.tsx` 默认导出 | Next App Router 的 `/login2` 路由入口；保留 `"use client"`，仅重导出本模块 `LoginPage` | 页面主体移入模块，宿主只留路由接线 |
 | `app/api/web-auth/route.ts` 的 `GET()`、`getPiLoginSourceIp` import | 在既有 JSON 响应的 `X-Pi-Source-IP` 头返回展示元数据 | 只更新 import 到本模块；GET/POST/DELETE 行为不变 |
-| `proxy.ts` 的 `proxy()` 未认证页面分支及 `config.matcher` | 默认未认证首页进入 `/login2`，保留查询参数为 `next`；`/debug` 也沿用该入口；`/login2` 和其公开资源不进入受保护 matcher | 不修改现有行为；不得把 `/login2` 加入 matcher 导致自重定向或资源拦截 |
+| `proxy.ts` 的 `proxy()` 未认证页面分支及 `config.matcher` | 默认未认证首页进入 `/login2`，保留查询参数为 `next`；`/debug` 也沿用该入口；`/login2` 经过上游页面嵌入策略，仍为公开登录页；`/login2/assets/` 不进入 matcher | 已登录时仍显示登录页供用户点击复查，禁止自重定向或资源拦截 |
 | `components/SettingsPanel.tsx` 的 `logOut()` | 既有 DELETE 登出成功并清理浏览器草稿后，跳转至 `/login2` | 保留上游草稿清理顺序，由 `components/SettingsPanel.test.mjs` 验证 |
 | `public/login2/assets/` | Next 公开资源，地址固定 `/login2/assets/`；含 `emblem-source.png`、`emblem.webp`、MIT 声明和 connected/permission/password/read/verified/welcome 六段 MP3 | 原路径及字节保持不动；不迁入模块、不生成或改写音频 |
 | `tsgw/release/smoke.mjs` 的 `startPiAccess` import | 发布验收复用相同开始操作，不维护另一套开场逻辑 | 使用 `../login2/login2-start.mjs` 专用浏览器辅助入口 |
 | `package.json` 的 `scripts.test` / `files` | 测试由既有 `tsgw/**/*.test.mjs` 发现；打包文档改为 `tsgw/login2/README.md` | 仅调整迁移后的打包路径，不改变依赖或包身份 |
 | `README.md`、`AGENTS.md`、`tsgw/AGENTS.md`、`docs/agents/files-and-access.md` 的 Default web login、`docs/agents/client-platform.md` 的启动跳转索引 | 固定文档入口指向本模块，行为与素材正文见本模块 `README.md` | 不复制认证行为正文，不将 fork 登录目标写入上游通用浏览器启动流程 |
 
-上述源码接入只有路由注册、单个服务端展示辅助调用和现有跳转；没有新增共享代码调整。外部回归测试依赖 `app/api/web-auth/route.test.mjs`、`components/SettingsPanel.test.mjs`、`lib/web-auth-proxy.test.mjs`，本次无需迁移其上游通用用例或修改路径。
+上述源码接入只有路由注册、单个服务端展示辅助调用和现有跳转；没有新增共享代码调整。外部回归测试依赖 `app/api/web-auth/route.test.mjs`、`components/SettingsPanel.test.mjs`、`lib/web-auth-proxy.test.mjs`、`lib/frame-ancestors.test.mjs`，本次无需迁移其上游通用用例或修改路径。
 
 ## 宿主依赖与不得改变的契约
 
@@ -39,7 +39,7 @@
 
 1. 确认 Next 仍允许客户端路由薄重导出、模块外 CSS Modules、公开 `/login2/assets/` 路径和根路径别名；先阅读本机 `node_modules/next/dist/docs/` 的结构、页面与 `use client` 规范。
 2. 核对 `/api/web-auth` 响应、Cookie、Basic 与全局限流；只适配模块调用者，不复制或收紧上游行为。确认服务端 IP 模块未进入浏览器图。
-3. 核对 `proxy.ts` 默认首页跳转、matcher 排除、Settings 登出目标及原 `/login` 可用性，保留 safe next 和已登录显式点击复查。
+3. 核对 `proxy.ts` 默认首页跳转、登录页嵌入策略、公开资源排除、Settings 登出目标及原 `/login` 可用性，保留 safe next 和已登录显式点击复查。
 4. 核对语言上下文、根版本读取、六段静态素材地址及字节、媒体手势和 reduced-motion 行为；不得以目录迁移为由重构或替换音频。
 5. 核对发布 smoke 的开始辅助脚本 import、测试发现模式以及 E2E 项目根目录。不要为了兼容旧源码路径留下实现壳；同时核对根文档薄索引及模块行为说明的新路径。
 

@@ -22,7 +22,7 @@ CAT 归档和补传属于 `../cat-monitoring/`；登录与 Playwright 登录辅�
 | --- | --- |
 | `bin/pi-web-options.js`：`COMMAND_NAME` require | 从本模块原始 CJS 读取命令名，CLI 无需编译即可运行 |
 | `bin/pi-web-update.js`：包身份/通道 helper require | 更新检查和安装继续遵循当前包及当前通道；不改 npm 调用和更新决策 |
-| `app/api/app-update/route.ts`：helper import | Web 更新端点复用本模块；缓存、超时及响应契约不变 |
+| `app/api/app-update/route.ts`：helper import | Web 更新端点以本模块选择包及通道，使用上游刷新缓存、超时及响应契约；`PI_OFFLINE` 或 `PI_WEB_SKIP_VERSION_CHECK=1` 时跳过请求 |
 | `lib/pi-web-options.test.mjs`：helper require | 测试跟随新路径，保留命令名断言 |
 | `.github/workflows/tsgw-npm.yml`：`Release helper tests`、版本/打包/冒烟、CAT 归档/补传步骤 | 调用新路径；测试步骤逐模块要求 `tsgw/release/*.test.mjs` 与 `tsgw/cat-monitoring/*.test.mjs` 非空，然后显式运行两者 |
 | `.github/workflows/tsgw-npm-bootstrap.yml`：版本公式注释 | 仅修正文档性源码路径，初始化与认证行为不变 |
@@ -35,7 +35,7 @@ CAT 归档和补传属于 `../cat-monitoring/`；登录与 Playwright 登录辅�
 ## 宿主依赖与打包约束
 
 - CLI 宿主：`bin/pi-web.js`、`pi-web-commands.js`、`pi-web-options.js`、`pi-web-update.js`、`run-records.js`、`process-lifecycle.js`；仍使用宿主的全局 npm / npx 判断、运行记录和进程生命周期。
-- Web 宿主：更新路由、`lib/api-types.ts`、`NEXT_PUBLIC_APP_VERSION`、`PI_WEB_SKIP_VERSION_CHECK`；保留原接口与缓存行为。
+- Web 宿主：更新路由、`lib/api-types.ts`、`NEXT_PUBLIC_APP_VERSION`、`PI_WEB_SKIP_VERSION_CHECK`、`PI_OFFLINE`、`createRefreshingCache()`；保留上游接口与缓存行为。
 - 根 `package.json` / lock 持久化包身份、依赖和源版本；依赖既有 `semver`，不增加依赖。
 - `files` 必须包含 `tsgw/release/index.js`、`tsgw/cat-monitoring/next-config.mjs`、`tsgw/login2/README.md`、`tsgw/release/README.md` 和 `tsgw/cat-monitoring/BUILD.md`。CAT 的原始配置由包内 `next.config.ts` 直接加载，CLI 直接 require release 的原生 CJS，不能只依赖 `.next` 编译结果。不要求打包整个模块、发布脚本、测试或 AGENTS；其他既有 files 条目按各自职责保留。
 - 包内继续要求生产 `.next/BUILD_ID`、登录路由、既有公开资产和文档。归档/冒烟依赖 npm、Git、tar、Playwright Chromium、原生 PTY；构建与打包必须使用干净 CI 或隔离目录，不能污染开发 `.next`。

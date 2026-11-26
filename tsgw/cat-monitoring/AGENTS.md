@@ -34,17 +34,18 @@
 | 文件 / 函数或配置 | 必要接线与升级检查 |
 | --- | --- |
 | 根 `instrumentation-client.ts` | Next 规定的根入口，静态导入 browser-init；不能改成 fire-and-forget dynamic import 或延后到 React effect。 |
-| 根 `instrumentation.ts` 的 register / onRequestError | 保留 SDK captureRequestError 导出及 NEXT_RUNTIME === nodejs 内对 sentry.server.config 的 await import；然后照旧注册 instrumentation-node。编译期分支防止 Node API 进入 Edge。该文件无需改动。 |
+| 根 `instrumentation.ts` 的 register / onRequestError | 保留 SDK captureRequestError 导出及 NEXT_RUNTIME === nodejs 内对 sentry.server.config 的 await import；然后照旧注册 instrumentation-node。相对上游新增 Next 错误回调与 Node 分支的 Sentry 初始化，编译期分支防止 Node API 进入 Edge。 |
 | 根 `sentry.server.config.ts` | SDK/Next 约定位置，仅静态导入 server-init；实际初始化仍发生在 register 的 Node 分支 await import 内。 |
 | `app/global-error.tsx` | 保留 use client 与默认导出，通过模块重导出实际 boundary。 |
 | `app/api/cat-config/route.ts` 的 GET / dynamic | 调用 getCatConfig；保留 force-dynamic、Response.json、Cache-Control: no-store。 |
+| `proxy.ts` 的 `routeRequest()` | `/api/cat-config` 与 `/api/web-auth` 同处既有认证豁免分支，供登录前读取公开配置；仍经过 Host／来源检查，不改变 CORS 策略。 |
 | 根 `next.config.ts` 的 webpack / default export | webpack callback 内调用 applyCatWebpack 后继续宿主 GFM loader；default export 调用 withCatMonitoring，保留配置根路径、版本读取、Next/webpack callback 及全部上游配置。 |
 | `lib/agent-client.ts` 的 sendAgentCommand | 调用 reportCatError；保留异常重抛、4xx 不报告、5xx/2xx error 报告，以及 2xx 无效 JSON 报告后仍返回 undefined。 |
 | `lib/agent-event-connection.ts` 的 ensureConnected / open / fail | 原失败边界调用 capture；manual close、换会话、页面释放不报告，沿用宿主重连机制。 |
 | `lib/agent-event-stream.ts` 的 publishSession catch | 报告启动失败并发 startup_error；保留普通中断/关闭行为。 |
-| `app/api/agent/new/route.ts` 的 POST / `app/api/agent/[id]/route.ts` 的 POST | 经模块入口采集；保留 source、operation、session 与响应内容。已有会话 POST 的 catch 复用上游最终 status（404 或 500）报告，不能把真实 404 记成 500。 |
+| `app/api/agent/new/route.ts` 的 POST / `app/api/agent/[id]/route.ts` 的 POST / GET | 经模块入口采集；保留 source、operation、session 与响应内容。已有会话 POST 的 catch 按实际上游状态（404 或 500）报告；GET 捕获 `get_state` 的异常并按 500 报告，冷会话的正常响应不采集。 |
 | `lib/rpc-manager.ts` 的 AgentSessionWrapper.emit / constructor | tracer 先于首次通知就绪；原始 emission 在其局部 scope 内采集一次，初始 session_start 的 extension_error 转启动通知并提前 return 前须已采集。重播和多浏览器订阅不重复采集，不迁入逐浏览器 SSE 转发。 |
-| `hooks/useAgentSession.ts` 的 handleSend 新会话 catch | 调用公共 reportCatError；保留发送、恢复、状态及其他 hook 逻辑。 |
+| `hooks/useAgentSession.ts` 的 `ensureNewSession()` | 调用公共 `reportCatError()`，覆盖 `ensure_session` 请求异常及非成功响应的 5xx；保留缺失 cwd 的提示与草稿恢复行为。 |
 | `tsgw/im/telemetry.ts` 的 `reportImError` | 复用公共 `reportCatError`，仅为 IM 服务端捕获建立原生独立 current/isolation scope 并保留 client / initialScope，避免含凭据的管理请求及聊天上下文附带上报；浏览器提交静态错误和操作标签；IM 设置请求另带用途、方法、响应是否收到及真实状态码、标准异常类别和浏览器在线线索，不含请求/响应正文、原始异常内容或项目路径，沿用 SDK 默认 scope。全局 CAT 采集策略不变。回归在 IM 模块使用真实 SDK 内存 transport，普通 CAT 采集保持原样。 |
 | `tsgw/agent-tracing/policy.test.mjs` | 从 ../cat-monitoring/server 获取配置，验证 Node 初始化与独立 tracing policy。 |
 | `lib/agent-client.test.mjs` / `lib/agent-event-connection.test.mjs` | 宿主测试留原位；CAT 专属测试和 Sentry setup 在本模块，执行真实宿主代码，连接 fake 仅作夹具。 |
@@ -54,8 +55,7 @@
 
 ## 依赖但未修改的宿主契约
 
-- `proxy.ts` 继续允许未登录读取 `/api/cat-config`，并执行原有跨源策略；公开配置不是凭据入口。
-- `instrumentation-node.ts` 的 HTTP dispatcher、codemode、关闭 SSE 和 SDK 预热均属于宿主，未迁移或修改。
+- `instrumentation-node.ts` 的 HTTP dispatcher、codemode、关闭 SSE 和 SDK 预热属于宿主；该文件的 CORS 与 wakeups 接线见各自模块清单。
 - `cat-config.ts` 直接导入根 package.json，不依赖构建机工作目录；浏览器只通过 API 获得公开配置，不能导入 Node-only 文件。
 - Next 本地指南：`node_modules/next/dist/docs/01-app/02-guides/instrumentation.md`、`03-api-reference/03-file-conventions/instrumentation{,-client}.md`、`03-api-reference/05-config/01-next-config-js/webpack.md`。根入口位置、Node/Edge 分支、静态客户端加载及 webpack 回调次数均需升级复核。
 - Sentry 继续使用原 `@sentry/nextjs` 与官方构建插件；不自行重建 SDK 配置 schema 或默认集成列表。

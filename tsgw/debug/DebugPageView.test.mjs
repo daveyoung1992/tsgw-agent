@@ -28,17 +28,25 @@ const resource = (html, id) => html.match(new RegExp(`<article[^>]+data-session-
 const ids = html => [...html.matchAll(/data-session-id="([^"]+)"/g)].map(match => match[1]);
 function render(props = {}) {
   const snapshot = props.server ?? server();
-  const initialResources = snapshot.reply?.session ? { [snapshot.reply.session.sessionId]: snapshot } : {};
+  const reading = resourceReading(snapshot);
+  const initialResources = reading.sample ? { [reading.sample.detail.sessionId]: reading } : {};
   return decode(renderToStaticMarkup(React.createElement(DebugPageView, {
     server: snapshot, now: LOCAL, hidden: false, sessions: catalog,
     resources: initialResources, onCopy() {}, copied: false, t, locale: "en", ...props,
   })));
 }
+function resourceReading({ reply, receivedAt, roundTripMs, failure, requests, failures, consecutiveFailures }) {
+  return {
+    sample: reply?.session && receivedAt !== null
+      ? { detail: reply.session, serverNow: reply.now, receivedAt, roundTripMs } : null,
+    failure, requests, failures, consecutiveFailures,
+  };
+}
 function reading(id, age = 10 * SECOND) {
   const answer = reply(); answer.session.sessionId = id; answer.session.wrapper.sessionId = id;
   answer.session.subagents = { active: false, runs: [], notifications: [] };
   answer.session.mcp.servers = [{ name: `mcp-${id}`, scope: "global", state: "connected", released: false, hasError: false }];
-  return server({ sessionId: id, reply: answer, receivedAt: LOCAL - age });
+  return resourceReading(server({ reply: answer, receivedAt: LOCAL - age }));
 }
 
 test("running ordinary and subagent sessions retain text beside a decorative activity ring", () => {
@@ -162,7 +170,7 @@ test("binding, failed, disposed, released and resource read failures stay visibl
   const html = render({ resources: { "notes-1": failed } });
   assert.match(visibleText(resource(html, "notes-1")), /Resource read failed/);
   assert.doesNotMatch(visibleText(resource(html, "s1")), /Resource read failed/);
-  const firstFailure = render({ resources: { "notes-1": { ...failed, reply: null, receivedAt: null } } });
+  const firstFailure = render({ resources: { "notes-1": { ...failed, sample: null } } });
   assert.match(visibleText(resource(firstFailure, "notes-1")), /Resource read failed/);
   assert.doesNotMatch(visibleText(resource(firstFailure, "notes-1")), /last sample|Sample .*ago/);
 });
@@ -260,9 +268,9 @@ test("side chat resources, wrapper details and totals never present it as a suba
   const answer = reply();
   answer.sessions.push(summary(side.id, { subagent: true, running: true }));
   const sideReading = reading(side.id);
-  sideReading.reply.session.wrapper.subagent = true;
+  sideReading.sample.detail.wrapper.subagent = true;
   const childReading = reading("sub-xyz-789");
-  childReading.reply.session.wrapper.subagent = true;
+  childReading.sample.detail.wrapper.subagent = true;
   const props = { sessions: [...catalog, side], server: server({ reply: answer }), resources: { [side.id]: sideReading, "sub-xyz-789": childReading } };
   const html = render(props), sideRow = resource(html, side.id), childRow = resource(html, "sub-xyz-789");
   assert.ok(sideRow);
@@ -310,7 +318,7 @@ test("side chats with non-resident or missing sources stay independent roots bef
 });
 
 test("side wrapper identity remains catalog-corrected without a summary and with family-owned subagents", () => {
-  const detail = reading("side-1").reply.session;
+  const detail = reading("side-1").sample.detail;
   detail.wrapper.subagent = true;
   detail.subagents = reply().session.subagents;
   const info = { ...catalog[0], id: detail.sessionId, relation: { kind: "side", parentSessionId: "s1" } };

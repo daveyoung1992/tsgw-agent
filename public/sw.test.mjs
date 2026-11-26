@@ -228,22 +228,23 @@ test("install precaches offline assets but not the runtime manifest", async () =
 
   assert.deepEqual(precached, [
     "/offline.html",
+    "/icons/icon-192.png",
     "/icons/pi-blocks.svg",
     "/icons/pi-blocks-180.png",
   ]);
   assert.equal(skipped, true);
 });
 
-test("the SVG and Apple Touch icon can be read from the offline cache", async () => {
+test("the offline page icon and branding icons can be read from the cache", async () => {
   globalThis.caches = {
     match: async (request) => new Response(request.url),
   };
   globalThis.fetch = async () => assert.fail("cached icons must not need the network");
 
-  for (const path of ["/icons/pi-blocks.svg", "/icons/pi-blocks-180.png"]) {
+  for (const path of ["/icons/icon-192.png", "/icons/pi-blocks.svg", "/icons/pi-blocks-180.png"]) {
     const url = `https://pi.test${path}`;
     const { pending, background } = dispatchFetch(url);
-    assert.ok(pending, "new icon paths must be handled by the worker");
+    assert.ok(pending, `${path} must be handled by the worker`);
     assert.equal(await (await pending).text(), url);
     assert.deepEqual(background, []);
   }

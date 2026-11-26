@@ -1,14 +1,14 @@
 "use client";
 
 import type { ReactNode } from "react";
-import type { Locale } from "@/lib/i18n/types";
+import type { Locale, Translate } from "@/lib/i18n/types";
 import type { DebugSessionDetail as DebugSessionDetailData, DebugEventStream } from "@/lib/debug-types";
 import { MCP_SESSION_STATE_KEYS } from "@/components/mcp-config-helpers";
 import { translateMessage } from "@/lib/i18n/format";
 import {
   DEBUG_RUN_STATUS_KEYS, barFraction, formatAgo, formatBytes, formatCountdown, joinParts,
   mcpServerTone, shortDebugId, translateDebugCode,
-  type DebugServerClock, type DebugTitleOf, type DebugTone, type Translate,
+  type DebugServerClock, type DebugTitleOf, type DebugTone,
 } from "@/components/debug-panel-state";
 import { debugPageText, type DebugPageKey } from "./messages";
 import { dashboardRole, type DashboardRole } from "./dashboard-state";

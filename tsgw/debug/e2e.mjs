@@ -246,7 +246,13 @@ try {
   });
   await test("copy-keyboard-reload", async () => {
     await load(); await sampled("alpha"); await sampled("beta"); const copied = await copyJson(true);
-    for (const id of ["alpha", "beta"]) assert.equal(copied.resources[id].reply.session.sessionId, id);
+    assert.deepEqual(copied.sessions.map(row => row.sessionId), state.runtime);
+    for (const id of ["alpha", "beta"]) {
+      const reading = copied.resources[id];
+      assert.deepEqual(Object.keys(reading).sort(), ["consecutiveFailures", "failure", "failures", "requests", "sample"]);
+      assert.deepEqual(Object.keys(reading.sample).sort(), ["detail", "receivedAt", "roundTripMs", "serverNow"]);
+      assert.equal(reading.sample.detail.sessionId, id);
+    }
     assert.ok(copied.observation.samples.length > 0); assert.equal(copied.observation.hidden, false);
     await page.reload(); await stableResources(); await residentIds(state.runtime); await sampled("alpha");
   });
@@ -290,7 +296,7 @@ try {
   });
   await test("exiting-resource-last-global-detail-never-resurrects", async () => {
     await load({ runtime: ["alpha", "child"] }); await sampled("alpha");
-    const initial = await copyJson(); assert.equal(initial.resources.alpha.reply.session.sessionId, "alpha");
+    const initial = await copyJson(); assert.equal(initial.resources.alpha.sample.detail.sessionId, "alpha");
     // Exit AFTER the guard accepts a resident query, not at Playwright's earlier
     // request event (which can run before context.route and falsely trip the guard).
     state.detailDelayMs = 1500; const after = Date.now();

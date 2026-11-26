@@ -15,7 +15,7 @@
 | --- | --- |
 | `instrumentation-node.ts` / `registerNodeInstrumentation()` | 调用 `mergeCorsAllowedHosts()`，使开发和生产 Node 实例在开始服务前合并运行时 Host 配置 |
 | `lib/request-security.ts` / `isApiRequestOriginAllowed()` | 在默认跨站拒绝前调用 `getAllowedCorsOrigin()`；所有 API 路由的二次校验复用相同规则 |
-| `proxy.ts` / `proxy()`、原逻辑移为私有 `handleRequest()` | `withCors()` 包裹原流程，覆盖预检及成功、401、403、429 响应；原鉴权和 matcher 不变 |
+| `proxy.ts` / `proxy()`、`routeRequest()` | `withCors()` 包裹上游路由流程，覆盖预检及成功、401、403、429 响应。页面 CSP 由上游 `pageFramingHeaders()` 处理，独立于 API CORS。 |
 | `lib/request-security.test.mjs` / `loadSubject()` | 与现有 proxy 测试一致，通过 jiti 加载 `@/` 公共入口；保留全部原有断言 |
 | `bin/pi-web-options.js` / `getHelpText()` | 新增环境变量帮助行；启动参数和身份不变 |
 | `README.md` 配置表、`docs/agents/files-and-access.md` 来源校验说明 | 只保留新配置和本模块说明的薄索引 |

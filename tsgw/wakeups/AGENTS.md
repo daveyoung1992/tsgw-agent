@@ -6,6 +6,8 @@
 - Node 宿主经 `@/tsgw/wakeups/server` 使用工具注册、owner 适配、runtime、observer、查询和终态清理；浏览器不得导入 Node 入口。
 - 技能资源位于 `skills/tsgw-session-wakeup/SKILL.md`。当前行为、数据流和取舍见[设计文档](../../docs/tsgw-wakeups-design.md)；工具调用说明以技能为准。
 
+全局顶栏入口常驻，首次成功读取后显示已加载数量。展开且页面可见时立即读取，随后每 2.5 秒刷新。`refreshKey` 变化仅在面板展开且页面可见时触发读取。收起或隐藏页面会停止轮询并取消在途列表读取，展开状态下回到可见页面会立即读取。
+
 ## 实现职责
 
 | 文件 | 职责 |

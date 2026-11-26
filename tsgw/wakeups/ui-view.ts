@@ -1,5 +1,5 @@
 import type { Locale } from "@/lib/i18n/types";
-import type { WakeupHealth, WakeupQueryItem, WakeupStatus } from "./types";
+import type { WakeupQueryItem, WakeupStatus } from "./types";
 
 const EN = {
   title: "Wakeups", close: "Close", loading: "Loading…", empty: "No wakeups.",
@@ -75,9 +75,6 @@ export function wakeupCounts(items: WakeupQueryItem[]) {
     if (item.status === "unknown") counts.unknown++;
     return counts;
   }, { active: 0, unknown: 0 });
-}
-export function showWakeupTrigger(items: WakeupQueryItem[], health?: WakeupHealth, failed = false): boolean {
-  return items.length > 0 || Boolean(health && health.state !== "ready") || failed;
 }
 
 /** Matches the API's createdAt/wakeupId ordering, including timestamp ties. */

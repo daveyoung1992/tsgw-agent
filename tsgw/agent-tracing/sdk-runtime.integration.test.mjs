@@ -16,7 +16,8 @@ import {
 import { Sentry, AgentTracer, markEnvelopes, settleSpans, spansSince, agentSpans, modelSpans, attrs } from "./tracer-fixture.mjs";
 
 const { version } = JSON.parse(await readFile(findPackageJSON("@earendil-works/pi-coding-agent", import.meta.url), "utf8"));
-assert.equal(version, "1.6.0", "this auth contract regression must run against the target SDK, not the old installation");
+const manifest = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
+assert.equal(version, manifest.dependencies["@earendil-works/pi-coding-agent"], "the auth contract regression must run against the pinned SDK");
 const jiti = createJiti(import.meta.url, { interopDefault: true });
 const { createTracingAgentSessionFromServices } = await jiti.import("./index.ts");
 const fetch = globalThis.fetch;

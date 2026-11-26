@@ -1,12 +1,12 @@
 "use client";
 
-import type { Locale } from "@/lib/i18n/types";
+import type { Locale, Translate } from "@/lib/i18n/types";
 import type { DebugSessionSummary, DebugSubagentRun } from "@/lib/debug-types";
 import { sessionRowTitle } from "@/components/SessionTree";
 import {
   DEBUG_RUN_STATUS_KEYS, DEBUG_STATUS_KEYS, barFraction, debugServerClock, debugStatusState,
   formatAgo, formatCountdown, shortDebugId, translateDebugCode,
-  type DebugServerClock, type DebugSessionGroup, type DebugSessionRow, type DebugTitleOf, type Translate,
+  type DebugServerClock, type DebugSessionGroup, type DebugSessionRow, type DebugTitleOf,
 } from "@/components/debug-panel-state";
 import { DebugSessionDetailView } from "./DebugSessionDetail";
 import { dashboardRole, DASHBOARD_ROLE_KEYS } from "./dashboard-state";
@@ -37,15 +37,16 @@ export function ResourceBoard({ groups, residentIds, resources, liveModels, now,
   const text = (key: Parameters<typeof debugPageText>[1], params?: Parameters<typeof debugPageText>[2]) => debugPageText(locale, key, params);
   const runs = new Map<string, SampledRun>();
   for (const [sourceId, reading] of Object.entries(resources)) {
-    if (!residentIds.has(sourceId) || reading.reply?.session?.sessionId !== sourceId || reading.receivedAt === null) continue;
-    for (const run of reading.reply.session.subagents.runs) {
+    const sample = reading.sample;
+    if (!residentIds.has(sourceId) || !sample) continue;
+    for (const run of sample.detail.subagents.runs) {
       const previous = runs.get(run.sessionId);
-      if (!previous || reading.receivedAt > previous.receivedAt) runs.set(run.sessionId, { run, sourceId, at: reading.reply.now, receivedAt: reading.receivedAt });
+      if (!previous || sample.receivedAt > previous.receivedAt) runs.set(run.sessionId, { run, sourceId, at: sample.serverNow, receivedAt: sample.receivedAt });
     }
   }
   const families = resourceFamilies(groups, residentIds);
   const rows = families.flatMap(family => family.rows).filter(row => row.summary && residentIds.has(row.id));
-  const observed = rows.filter(row => resources[row.id]?.receivedAt != null && resources[row.id]?.reply?.session?.sessionId === row.id).length;
+  const observed = rows.filter(row => resources[row.id]?.sample).length;
   const rowProps = { residentIds, resources, liveModels, now, summaryClock, idleTimeoutMs, titleOf, t, locale, runs };
   return <section className={styles.panel} aria-label={text("dense.inspect")}>
     <div className={styles.heading} title={text("resource.sampling")}><h2>{text("resource.heading")}</h2><span>{text("resource.coverage", { observed: summaryClock ? observed : "—", total: summaryClock ? rows.length : "—" })}</span></div>
@@ -68,14 +69,13 @@ export function ResourceBoard({ groups, residentIds, resources, liveModels, now,
               </div>
             </header>
             {family.rows.map(row => {
-              const reading = row.summary && residentIds.has(row.id) ? resources[row.id] : undefined;
-              const detail = reading?.receivedAt != null && reading.reply?.session?.sessionId === row.id ? reading.reply.session : null;
+              const sample = row.summary && residentIds.has(row.id) ? resources[row.id]?.sample : null;
               return <div key={row.id}>
                 <ResourceRow {...rowProps} row={row} familyRoot={row.id === family.id} />
-                {detail?.subagents.runs.filter(run => !residentIds.has(run.sessionId)).map((run, index) => <div className={styles.runRecord} key={`${run.sessionId}:${index}`}>
+                {sample?.detail.subagents.runs.filter(run => !residentIds.has(run.sessionId)).map((run, index) => <div className={styles.runRecord} key={`${run.sessionId}:${index}`}>
                   <span className={styles.child}>{text("dense.child")}</span><strong>{titleOf(run.sessionId) ?? shortDebugId(run.sessionId)}</strong><span>{run.profile}</span><span>{translateDebugCode(run.status, DEBUG_RUN_STATUS_KEYS, t)}</span>
                   <span>{text("resource.runRecord")}</span><span>{text("board.parent", { name: titleOf(run.parentSessionId) ?? shortDebugId(run.parentSessionId) })}</span>
-                  <RunFacts run={run} sourceId={row.id} now={now} at={reading!.reply!.now} receivedAt={reading!.receivedAt!} titleOf={titleOf} t={t} locale={locale} />
+                  <RunFacts run={run} sourceId={row.id} now={now} at={sample.serverNow} receivedAt={sample.receivedAt} titleOf={titleOf} t={t} locale={locale} />
                 </div>)}
               </div>;
             })}
@@ -103,8 +103,9 @@ function ResourceRow({ row, familyRoot, residentIds, resources, liveModels, now,
   const resident = row.summary !== null && residentIds.has(row.id);
   // A cached answer never turns a relationship-only parent back into a resource row.
   const reading = resident ? resources[row.id] : undefined;
-  const detail = reading?.receivedAt != null && reading.reply?.session?.sessionId === row.id ? reading.reply.session : null;
-  const clock = detail && reading?.reply && reading.receivedAt !== null ? debugServerClock(reading.reply.now, reading.receivedAt, now) : null;
+  const sample = reading?.sample;
+  const detail = sample?.detail;
+  const clock = sample ? debugServerClock(sample.serverNow, sample.receivedAt, now) : null;
   const name = row.info ? sessionRowTitle(row.info) : titleOf(row.id) ?? shortDebugId(row.id);
   const relation = row.info?.relation;
   const role = dashboardRole(row.summary ?? detail?.wrapper, row.info);
@@ -116,7 +117,7 @@ function ResourceRow({ row, familyRoot, residentIds, resources, liveModels, now,
     <header className={styles.sessionHead}>
       {!familyRoot && <div className={styles.titleLine}>
         <strong className={styles.name} title={name}>{name}</strong>
-        {detail && reading?.receivedAt != null && <span className={styles.age}>{text("resource.sampled", { time: formatAgo(now - reading.receivedAt, t) })}</span>}
+        {sample && <span className={styles.age}>{text("resource.sampled", { time: formatAgo(now - sample.receivedAt, t) })}</span>}
       </div>}
       <div className={styles.sessionMeta}>
         <span className={child ? styles.child : styles.role}>{text(DASHBOARD_ROLE_KEYS[role])}</span>
@@ -134,7 +135,7 @@ function ResourceRow({ row, familyRoot, residentIds, resources, liveModels, now,
         {row.summary && row.summary.providers > 0 && <span className={styles.summaryFact}>{t("debug.box.provider")} {row.summary.providers}</span>}
         {detail?.subagents.active && <span className={styles.child}>{t("debug.server.subagentsActive")}</span>}
         {resident && relation?.kind === "subagent" && <span className={styles.recordedStatus}>{text("board.recordedStatus", { status: translateDebugCode(relation.status, DEBUG_RUN_STATUS_KEYS, t) })}</span>}
-        {familyRoot && detail && reading?.receivedAt != null && <span className={styles.age}>{text("resource.sampled", { time: formatAgo(now - reading.receivedAt, t) })}</span>}
+        {familyRoot && sample && <span className={styles.age}>{text("resource.sampled", { time: formatAgo(now - sample.receivedAt, t) })}</span>}
       </div>
     </header>
     {relation?.kind === "subagent" && <div className={styles.assignment}><span>{relation.description}</span><span>{text("board.parent", { name: titleOf(relation.parentSessionId) ?? shortDebugId(relation.parentSessionId) })}</span></div>}

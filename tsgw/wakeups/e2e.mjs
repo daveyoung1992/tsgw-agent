@@ -110,7 +110,7 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
     await context.addInitScript(value => localStorage.setItem("pi-locale", value), locale);
     const external = [], errors = [], unsafe = [], wakeupRequests = [];
-    const contextItems = items.map(item => ({ ...item }));
+    const contextItems = width === 1280 ? [] : items.map(item => ({ ...item }));
     let statsRequests = 0;
     await context.route("**/*", async route => {
       const request = route.request(), url = new URL(request.url());
@@ -150,22 +150,31 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     if (width === 1280) {
       await page.goto(base, { waitUntil: "domcontentloaded" });
-      await page.getByRole("button", { name: new RegExp(`^${wakeupTitle} · 3`) }).waitFor();
+      const trigger = page.getByRole("button", { name: new RegExp(`^${wakeupTitle}`) });
+      // The always-visible trigger is in the initial HTML. Wait for the client to load the session catalogue before pressing it.
+      await page.getByText("Wakeup fixture main", { exact: true }).waitFor();
       assert.equal(new URL(page.url()).searchParams.has("session"), false, "global entry is available without selecting a session");
-      await page.getByRole("button", { name: new RegExp(`^${wakeupTitle} · 3`) }).click();
-      await page.getByRole("region", { name: new RegExp(`^${wakeupTitle}`) }).getByText("Handoff run_settled", { exact: true }).waitFor();
+      assert.equal(wakeupRequests.length, 0, "the initial closed panel does not read");
+      await trigger.press("Enter");
+      const panel = page.getByRole("region", { name: new RegExp(`^${wakeupTitle}`) });
+      await panel.getByText("No wakeups.", { exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+      await panel.waitFor({ state: "hidden" });
+      contextItems.push(...items.map(item => ({ ...item })));
+      await trigger.press("Space");
+      await panel.getByText("Handoff run_settled", { exact: true }).waitFor();
     }
     await page.goto(`${base}/?session=${mainId}`, { waitUntil: "domcontentloaded" });
     await page.getByText(`Answer ${mainId}`, { exact: true }).waitFor();
-    const trigger = page.getByRole("button", { name: new RegExp(`^${wakeupTitle} · 3`) });
+    const trigger = page.getByRole("button", { name: new RegExp(`^${wakeupTitle}`) });
     await trigger.waitFor();
-    assert.ok((await trigger.getAttribute("aria-label")).includes("2"), "entry describes the active records");
     assert.equal(await trigger.getAttribute("aria-expanded"), "false");
     const agents = width <= 480 ? page.locator('[data-mobile-toolbar-action="agents"]') : page.getByRole("button", { name: agentsTitle, exact: true });
     await trigger.click();
     const panel = page.getByRole("region", { name: new RegExp(`^${wakeupTitle}`) });
     await panel.waitFor();
     await panel.getByText("Handoff run_settled", { exact: true }).waitFor();
+    assert.match(await trigger.getAttribute("aria-label"), / · 3 · 2 /, "entry describes the active records");
     assert.equal(await page.locator("dialog").count(), 0);
     assert.equal(statsRequests, 0, "opening global wakeups does not request usage statistics");
     const triggerBox = await trigger.boundingBox(), panelBox = await panel.boundingBox();

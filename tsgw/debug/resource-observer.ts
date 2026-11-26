@@ -1,13 +1,26 @@
 import {
   DEBUG_POLL_MS,
-  EMPTY_DEBUG_SERVER_READING,
   type DebugPollerOptions,
   type DebugServerReading,
 } from "@/components/debug-panel-state";
+import type { DebugSessionDetail } from "@/lib/debug-types";
 import type { SessionInfo } from "@/lib/types";
 import { createDebugPageObserver } from "./page-observer";
 
-export type ResourceReadings = Readonly<Record<string, DebugServerReading>>;
+type ResourceReading = Pick<DebugServerReading, "failure" | "requests" | "failures" | "consecutiveFailures"> & {
+  sample: {
+    detail: DebugSessionDetail;
+    serverNow: number;
+    receivedAt: number;
+    roundTripMs: number | null;
+  } | null;
+};
+
+export type ResourceReadings = Readonly<Record<string, ResourceReading>>;
+
+const EMPTY_RESOURCE_READING: ResourceReading = {
+  sample: null, failure: null, requests: 0, failures: 0, consecutiveFailures: 0,
+};
 
 export interface ResourcePageObserverOptions extends Omit<DebugPollerOptions, "sessionId"> {
   onCatalog(sessions: SessionInfo[] | null, failed: boolean): void;
@@ -52,22 +65,25 @@ export function createResourcePageObserver(options: ResourcePageObserverOptions)
         // Only the successful global roster decides residency, never catalog/history or the
         // requested detail. Even a late detail about an exited ID must not recreate its cache.
         readings = Object.fromEntries(residents.map((id) => [id, Object.hasOwn(readings, id)
-          ? readings[id] : { ...EMPTY_DEBUG_SERVER_READING, sessionId: id }]));
+          ? readings[id] : EMPTY_RESOURCE_READING]));
       }
       const sessionId = reading.sessionId;
       if (sessionId !== null && Object.hasOwn(readings, sessionId)) {
         const previous = readings[sessionId];
         // The base poller validates the envelope, not that its detail matches the query.
         // Never attach another session's detail (or its retained reply on failure) to this ID.
-        const failure = reading.failure ?? (reading.reply?.session?.sessionId === sessionId
-          ? null : { kind: "invalid" as const, status: null, at: now() });
+        const sample = !reading.failure && reading.reply?.session?.sessionId === sessionId && reading.receivedAt !== null
+          ? {
+            detail: reading.reply.session,
+            serverNow: reading.reply.now,
+            receivedAt: reading.receivedAt,
+            roundTripMs: reading.roundTripMs,
+          } : null;
+        const failure = sample ? null : reading.failure ?? { kind: "invalid" as const, status: null, at: now() };
         readings = {
           ...readings,
           [sessionId]: {
-            sessionId,
-            reply: failure ? previous.reply : reading.reply,
-            receivedAt: failure ? previous.receivedAt : reading.receivedAt,
-            roundTripMs: failure ? previous.roundTripMs : reading.roundTripMs,
+            sample: sample ?? previous.sample,
             failure,
             requests: previous.requests + 1,
             failures: previous.failures + Number(failure !== null),

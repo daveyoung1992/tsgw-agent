@@ -106,7 +106,7 @@ export async function gridChecks(h) {
       assert.equal(await detail("side-source").count(), 0);
     }
     const copied = await copyJson();
-    assert.equal(copied.resources["side-live"].reply.session.wrapper.subagent, true, "fixture reproduces the real v0.14.1 flag, not a corrected backend");
+    assert.equal(copied.resources["side-live"].sample.detail.wrapper.subagent, true, "fixture reproduces the real v0.14.1 flag, not a corrected backend");
     assert.ok(requests.filter(r => r.stage === getStage() && r.targetId).every(r => seed.runtime.includes(r.targetId)), "no cold source or history sampling");
     results.push({ name: "side-identity-" + scenario, evidence: { runtime: seed.runtime, families: await resources().locator('[data-family-id]').evaluateAll(nodes => nodes.map(n => n.dataset.familyId)), row: await side.innerText(), wrapper: await detail("side-live").innerText() } });
     await shot("side-identity-" + scenario);

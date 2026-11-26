@@ -1,8 +1,8 @@
 import type { DebugPageVisibility } from "@/lib/debug-types";
-import type { Locale } from "@/lib/i18n/types";
+import type { Locale, Translate } from "@/lib/i18n/types";
 import {
   barFraction, DEBUG_POLL_MS, DEBUG_POLL_TIMEOUT_MS, formatAgo, formatDebugSeconds, sparkHeight,
-  type DebugServerReading, type Translate,
+  type DebugServerReading,
 } from "@/components/debug-panel-state";
 import type { CatalogTelemetry } from "./page-observer";
 import { CATALOG_REFRESH_MS } from "./page-observer";

@@ -11,6 +11,7 @@ import { debugPollSample, DEBUG_POLL_MS, DEBUG_TICK_MS, EMPTY_DEBUG_SERVER_READI
 import { createResourcePageObserver, type ResourceReadings } from "./resource-observer";
 import { createLiveModelObserver, type LiveModelReadings } from "./live-model-observer";
 import { DebugPageView } from "./DebugPageView";
+import { debugDiagnosticSnapshot } from "./diagnostic-snapshot";
 
 /** A separate observer, never a chat mount: it owns no event stream or session lease. */
 export function DebugPage() {
@@ -101,17 +102,9 @@ export function DebugPage() {
   }, []);
 
   const copySnapshot = () => {
-    const reply = server.reply;
-    const payload = {
-      ...reply,
-      resources,
-      liveModels,
-      observation: {
-        ...telemetry, hidden, now, catalogError, catalogReceivedAt,
-        receivedAt: server.receivedAt, roundTripMs: server.roundTripMs, failure: server.failure,
-        requests: server.requests, failures: server.failures, consecutiveFailures: server.consecutiveFailures,
-      },
-    };
+    const payload = debugDiagnosticSnapshot(server, resources, liveModels, {
+      ...telemetry, hidden, now, catalogError, catalogReceivedAt,
+    });
     void copyText(JSON.stringify(payload, null, 2)).then(() => {
       if (!mountedRef.current) return;
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);

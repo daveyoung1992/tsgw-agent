@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { debugDiagnosticSnapshot } from "./diagnostic-snapshot.ts";
 import { snapshot, harness, answer, queriedId, bootstrap, tick, flush, createDebugPageObserver, CATALOG_REFRESH_MS } from "./resource-observer-fixtures.mjs";
 
 test("three resident IDs get their own detail, clocks and missing readings; repeat cycle is 6 s, not 2 s", async () => {
   const h = harness();
   await bootstrap(h);
   assert.deepEqual(Object.keys(h.cache), ["a", "b", "c"]);
-  for (const [id, reading] of Object.entries(h.cache)) {
-    assert.equal(reading.sessionId, id);
-    assert.equal(reading.reply, null, "roster is not a detail observation");
-    assert.equal(reading.receivedAt, null);
+  for (const reading of Object.values(h.cache)) {
+    assert.equal(reading.sample, null, "roster is not a detail observation");
     assert.equal(reading.requests, 0);
     assert.equal(reading.failure, null);
   }
@@ -19,15 +18,15 @@ test("three resident IDs get their own detail, clocks and missing readings; repe
   assert.deepEqual(sequence, ["a", "b", "c", "a", "b", "c"]);
   for (const [index, id] of ["a", "b", "c"].entries()) {
     const reading = h.cache[id];
-    assert.equal(reading.reply.session.sessionId, id);
-    assert.equal(reading.reply.session.mcp.servers[0].name, `mcp-${id}`);
-    assert.equal(reading.reply.now, 9000 + index * 2000);
-    assert.equal(reading.receivedAt, 8000 + index * 2000);
+    assert.equal(reading.sample.detail.sessionId, id);
+    assert.equal(reading.sample.detail.mcp.servers[0].name, `mcp-${id}`);
+    assert.equal(reading.sample.serverNow, 9000 + index * 2000);
+    assert.equal(reading.sample.receivedAt, 8000 + index * 2000);
     assert.equal(reading.requests, 2);
     const calls = h.debug.filter((request) => queriedId(request) === id);
     assert.equal(calls[1].at - calls[0].at, 6000);
   }
-  assert.equal(missing.a.reply, null, "published cache snapshots are not later mutated");
+  assert.equal(missing.a.sample, null, "published cache snapshots are not later mutated");
   assert.equal(h.readings.at(-1).reply.session, null, "global summaries do not carry a single session detail");
   h.observer.dispose();
 });
@@ -37,7 +36,7 @@ test("resident subagents are sampled themselves, without needing a parent detail
   const roster = ["parent", "child-1", "child-2"];
   await bootstrap(h, roster);
   for (let at = 2000; at <= 6000; at += 2000) await tick(h, at, roster);
-  for (const id of roster) assert.equal(h.cache[id].reply.session.sessionId, id);
+  for (const id of roster) assert.equal(h.cache[id].sample.detail.sessionId, id);
   h.observer.dispose();
 });
 
@@ -48,7 +47,7 @@ test("roster churn preserves the cursor, adds unobserved residents and removes e
   assert.equal(await tick(h, 4000, ["d", "c", "b"]), "b");
   assert.deepEqual(Object.keys(h.cache), ["d", "c", "b"]);
   assert.equal(h.cache.a, undefined);
-  assert.equal(h.cache.d.reply, null);
+  assert.equal(h.cache.d.sample, null);
   assert.equal(await tick(h, 6000, ["b", "d", "c"]), "c", "server reordering cannot reset the cursor");
   assert.equal(await tick(h, 8000, ["b", "c", "d"]), "b");
   assert.equal(await tick(h, 10000, ["b", "c", "d"]), "d");
@@ -84,7 +83,7 @@ test("a detail still in flight when its ID exits cannot revive that ID or an old
   assert.deepEqual(Object.keys(h.cache), ["c"]);
   assert.equal(h.cache.a, undefined);
   assert.equal(h.cache.b, undefined);
-  assert.equal(h.cache.c.reply, null);
+  assert.equal(h.cache.c.sample, null);
   assert.equal(h.readings.at(-1).reply.session, null);
   assert.deepEqual(h.readings.at(-1).reply.sessions.map((row) => row.sessionId), ["c"]);
 
@@ -100,10 +99,9 @@ test("a detail still in flight when its ID exits cannot revive that ID or an old
   assert.equal(await tick(h, 8000, ["c"]), "c");
   assert.equal(await tick(h, 10000, ["a", "c"]), "c");
   assert.notEqual(h.cache.a, oldA, "a genuinely re-entered ID starts a new observation");
-  assert.equal(h.cache.a.reply, null);
-  assert.equal(h.cache.a.receivedAt, null);
+  assert.equal(h.cache.a.sample, null);
   assert.equal(h.cache.a.requests, 0);
-  assert.equal(oldA.reply.session.sessionId, "a", "published old readings remain immutable, not active");
+  assert.equal(oldA.sample.detail.sessionId, "a", "published old readings remain immutable, not active");
   h.observer.dispose();
 });
 
@@ -122,8 +120,8 @@ test("slow requests keep their target and never overlap or advance the cursor on
   h.time(6500);
   answer(request, snapshot(["a", "b", "c"], "a", 6500));
   await flush();
-  assert.equal(h.cache.a.receivedAt, 6500);
-  assert.equal(h.cache.a.roundTripMs, 4500);
+  assert.equal(h.cache.a.sample.receivedAt, 6500);
+  assert.equal(h.cache.a.sample.roundTripMs, 4500);
   assert.equal(await tick(h, 8000), "b");
   assert.equal(await tick(h, 10000), "c");
   assert.equal(h.maxActiveDebug, 1);
@@ -208,6 +206,12 @@ test("same tick schedule gives exactly the original GET volume and catalog telem
   assert.equal(h.debug.length, 33);
   assert.equal(h.requests.length - h.debug.length, 3);
   assert.equal(h.maxActiveDebug, 1);
+  assert.deepEqual(Object.keys(h.cache), roster);
+  for (const [id, reading] of Object.entries(h.cache)) {
+    assert.deepEqual(Object.keys(reading).sort(), ["consecutiveFailures", "failure", "failures", "requests", "sample"]);
+    assert.deepEqual(Object.keys(reading.sample).sort(), ["detail", "receivedAt", "roundTripMs", "serverNow"]);
+    assert.equal(reading.sample.detail.sessionId, id);
+  }
   for (const { url, init } of h.requests) {
     assert.ok(url === "/api/sessions" || url.startsWith("/api/agent/debug"));
     assert.equal(init.method, undefined);
@@ -218,15 +222,50 @@ test("same tick schedule gives exactly the original GET volume and catalog telem
   h.observer.dispose();
 });
 
+test("copied diagnostics keep one global summary and the surviving sessions' own samples and failures", async () => {
+  const h = harness();
+  const observation = { now: 6000, hidden: false, catalogError: false, catalogReceivedAt: 0, samples: [], inFlightSince: null, protocol: "h2" };
+  const copy = (models = {}) => JSON.parse(JSON.stringify(debugDiagnosticSnapshot(h.readings.at(-1), h.cache, models, observation)));
+  await bootstrap(h);
+  await tick(h, 2000);
+  await tick(h, 4000);
+  h.pollAt(6000);
+  assert.equal(queriedId(h.debug.at(-1)), "c");
+  answer(h.debug.at(-1), {}, 503);
+  await flush();
+
+  const models = { a: { model: { provider: "example", id: "fixture" }, thinkingLevel: "off", running: true, receivedAt: 2000, failed: false } };
+  const failed = copy(models);
+  assert.deepEqual(failed.sessions.map(row => row.sessionId), ["a", "b", "c"]);
+  assert.equal(failed.session, null);
+  assert.equal(failed.server.wrappers.alive, 3);
+  assert.equal(failed.now, 5000);
+  assert.deepEqual(failed.resources.a.sample, { detail: snapshot([], "a").session, serverNow: 3000, receivedAt: 2000, roundTripMs: 0 });
+  assert.deepEqual(failed.resources.c, { sample: null, failure: { kind: "http", status: 503, at: 6000 }, requests: 1, failures: 1, consecutiveFailures: 1 });
+  assert.deepEqual(failed.liveModels, models);
+  assert.deepEqual(failed.observation, { ...observation, receivedAt: 4000, roundTripMs: 0, requests: 4, failures: 1, consecutiveFailures: 1, failure: failed.resources.c.failure });
+  assert.doesNotMatch(JSON.stringify(failed), /catalog-only/);
+
+  assert.equal(await tick(h, 8000, ["b", "c"]), "a", "a late detail arrives after A exits the roster");
+  const afterExit = copy();
+  assert.deepEqual(afterExit.sessions.map(row => row.sessionId), ["b", "c"]);
+  assert.deepEqual(Object.keys(afterExit.resources), ["b", "c"]);
+  assert.equal(afterExit.session, null);
+  assert.equal(afterExit.resources.b.sample.detail.sessionId, "b");
+  assert.deepEqual(afterExit.resources.c, failed.resources.c);
+  assert.equal(afterExit.observation.failure, null);
+  h.observer.dispose();
+});
+
 test("empty roster continues global sampling and later discovers new residents without restarting", async () => {
   const h = harness();
   await bootstrap(h, []);
   assert.deepEqual(h.cache, {});
   assert.equal(await tick(h, 2000, []), null);
   assert.equal(await tick(h, 4000, ["new"]), null);
-  assert.equal(h.cache.new.reply, null);
+  assert.equal(h.cache.new.sample, null);
   assert.equal(await tick(h, 6000, ["new"]), "new");
-  assert.equal(h.cache.new.receivedAt, 6000);
+  assert.equal(h.cache.new.sample.receivedAt, 6000);
   h.observer.dispose();
 });
 
