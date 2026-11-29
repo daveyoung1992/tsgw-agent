@@ -26,7 +26,7 @@ The published pi-web ships no lockfile, so its dependencies resolve afresh on in
 
 ## TSGW fork modules
 
-- Preserve upstream features and behavior in full; fork changes are additions. Adapt fork-owned integrations when they conflict, rather than disabling upstream capabilities or retaining obsolete replacements. Escalate any unavoidable trade-off before changing behavior.
+- Use upstream features and behavior as the baseline. Preserve fork additions where compatible. When a fork change conflicts with upstream, adapt the fork change or remove the conflicting part so upstream behavior takes precedence. Record any fork behavior removed or changed to resolve the conflict.
 
 Fork-owned implementation and tests live under `tsgw/<module>/`. Read [tsgw/AGENTS.md](tsgw/AGENTS.md) and the module's `AGENTS.md` before editing its code or upstream integration points. Each module records every modified external file/function, why the change is needed, its upstream-upgrade checks and verification commands. Keep that inventory synchronized; do not migrate unrelated fork features as part of one module's work. Public TypeScript imports use each module's `index.ts` through `@/tsgw/<module>`; keep Node-only, initialization, pure-message-data and command entries separate as specified in the [module index](tsgw/AGENTS.md#公共入口与文档索引). Release uses native CommonJS `index.js` / `index.d.ts` (no forwarding shell).
 
