@@ -40,7 +40,7 @@
 | `app/api/cat-config/route.ts` 的 GET / dynamic | 调用 getCatConfig；保留 force-dynamic、Response.json、Cache-Control: no-store。 |
 | `proxy.ts` 的 `routeRequest()` | `/api/cat-config` 与 `/api/web-auth` 同处既有认证豁免分支，供登录前读取公开配置；仍经过 Host／来源检查，不改变 CORS 策略。 |
 | 根 `next.config.ts` 的 webpack / default export | webpack callback 内调用 applyCatWebpack 后继续宿主 GFM loader；default export 调用 withCatMonitoring，保留配置根路径、版本读取、Next/webpack callback 及全部上游配置。 |
-| `lib/agent-client.ts` 的 sendAgentCommand | 调用 reportCatError；保留异常重抛、4xx 不报告、5xx/2xx error 报告，以及 2xx 无效 JSON 报告后仍返回 undefined。 |
+| `lib/agent-client.ts` 的 sendAgentCommand | 调用 reportCatError；保留异常重抛、4xx 不报告、5xx/2xx error 报告，以及 2xx 无效 JSON 报告后仍返回 undefined。上游斜杠命令参数补全的 AbortSignal 传给 fetch，正常取消沿用模块的 AbortError 忽略规则。 |
 | `lib/agent-event-connection.ts` 的 ensureConnected / open / fail | 原失败边界调用 capture；manual close、换会话、页面释放不报告，沿用宿主重连机制。 |
 | `lib/agent-event-stream.ts` 的 publishSession catch | 报告启动失败并发 startup_error；保留普通中断/关闭行为。 |
 | `app/api/agent/new/route.ts` 的 POST / `app/api/agent/[id]/route.ts` 的 POST / GET | 经模块入口采集；保留 source、operation、session 与响应内容。已有会话 POST 的 catch 按实际上游状态（404 或 500）报告；GET 捕获 `get_state` 的异常并按 500 报告，冷会话的正常响应不采集。 |

@@ -50,6 +50,7 @@ export function agentStatusUrl(sessionId: string): string {
 export async function sendAgentCommand<T = unknown>(
   sessionId: string,
   command: Record<string, unknown>,
+  options?: { signal?: AbortSignal },
 ): Promise<T> {
   // Monitoring only: the command's type and the session, never its body (a prompt can
   // be long and carries nothing a broken reply needs).
@@ -65,6 +66,7 @@ export async function sendAgentCommand<T = unknown>(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(command),
+      signal: options?.signal,
     });
   } catch (error) {
     reportCatError(error, tags);
