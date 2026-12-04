@@ -14,6 +14,7 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url);
 const { startRpcSession, getRpcSession } = await jiti.import("../../lib/rpc-manager.ts");
 const { createSideSession } = await jiti.import("../../lib/session-fork.ts");
+const { SIDE_TOOL_POLICY_EXTENSION_NAME } = await jiti.import("../../lib/side-tool-policy.ts");
 const { createWebPushNotifier } = await jiti.import("../../lib/web-push.ts");
 const { createWakeupHost } = await jiti.import("./host.ts");
 const { createSessionOwnerAccess } = await jiti.import("./session-owner.ts");
@@ -119,7 +120,13 @@ async function withFixture(t, check) {
 
 function assertRestricted(wrapper) {
   assert.ok(wrapper.inner.systemPrompt.includes("tsgw-session-wakeup"), "the skill must not add a new loading restriction or bypass the tool allow-list");
-  assert.deepEqual(wrapper.inner.getAllTools().map((tool) => tool.name).sort(), ["bash", "read"]);
+  assert.deepEqual(wrapper.inner.getAllTools().map((tool) => tool.name).sort(), ["bash", "edit", "read", "write"]);
+  const policy = wrapper.inner.resourceLoader.getExtensions().extensions
+    .find((extension) => extension.path.includes(SIDE_TOOL_POLICY_EXTENSION_NAME));
+  assert.ok(policy, "the side chat registers its tool policy");
+  const toolCall = policy.handlers.get("tool_call")[0];
+  for (const toolName of ["edit", "write"]) assert.equal(toolCall({ toolName, input: {} }).block, true);
+  for (const toolName of ["bash", "read"]) assert.equal(toolCall({ toolName, input: {} }), undefined);
   for (const name of WAKEUP_TOOL_NAMES) {
     assert.equal(wrapper.inner.getActiveToolNames().includes(name), false, name);
     assert.equal(wrapper.inner.getCallableToolNames().includes(name), false, name);

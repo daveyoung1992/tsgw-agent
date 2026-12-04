@@ -62,14 +62,14 @@ test("a real initial session_start error is captured once before notice conversi
   assert.equal(events.length, 1, "replayed startup notices cannot capture the original error again");
 });
 
-for (const [thrownStatus, expectedStatus] of [[404, 404], [undefined, 500], [418, 500]]) {
+for (const [thrownStatus, expectedStatus, refusal] of [[404, 404, true], [409, 409, true], [undefined, 500, false], [418, 500, false]]) {
   test(`agent route capture status matches its final HTTP status (${thrownStatus ?? "untyped"})`, async (t) => {
     const events = capture(t);
     const id = `cat-route-status-${expectedStatus}-${thrownStatus}`;
     const registry = globalThis.__piSessions ??= new Map();
     registry.set(id, {
       isAlive: () => true,
-      async send() { throw Object.assign(new Error("isolated route failure"), { status: thrownStatus }); },
+      async send() { throw Object.assign(new Error("isolated route failure"), { status: thrownStatus, refusal }); },
     });
     t.after(() => registry.delete(id));
     const response = await POST(new Request(`http://localhost/api/agent/${id}`, {
@@ -78,6 +78,10 @@ for (const [thrownStatus, expectedStatus] of [[404, 404], [undefined, 500], [418
     assert.equal(response.status, expectedStatus);
     assert.deepEqual(await response.json(), { error: "isolated route failure", code: "prompt_rejected", accepted: false });
     await Sentry.flush(2000);
+    if (expectedStatus === 409) {
+      assert.equal(events.length, 0, "expected command refusal is not reported");
+      return;
+    }
     assert.equal(events.length, 1);
     assert.equal(events[0].tags.status, expectedStatus);
     assert.equal(events[0].tags.operation, "prompt");

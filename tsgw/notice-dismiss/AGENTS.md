@@ -16,7 +16,7 @@ Adds an individual close button and a stable callback to remove exactly one noti
 ## External integration inventory
 | File / function | Integration |
 | --- | --- |
-| `hooks/useAgentSession.ts` / notice controls | Imports `@/tsgw/notice-dismiss/useNoticeDismiss` and calls it with the existing reducer dispatch and pause setter. Hook tests use the upstream loader configuration. |
+| `hooks/useNoticeQueue.ts` / notice controls | Calls `useNoticeDismiss` with the upstream queue reducer dispatch and pause setter. `useAgentSession()` passes `dismissNotice` through with the other notice controls. |
 | `components/ChatWindow.tsx` / NoticeShelf | Imports `NoticeDismissButton`, takes `dismissNotice` from the existing session hook, passes it as `onDismiss` to the shelf and renders the button with the existing notice id. Keep the shelf inside the transcript box above the composer so it cannot cover the input. |
 
 ## Host dependencies and upgrade checks

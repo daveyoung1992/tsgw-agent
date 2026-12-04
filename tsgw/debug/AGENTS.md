@@ -35,7 +35,7 @@
 | 宿主文件／具体接口 | 必须复核的契约 |
 | --- | --- |
 | `lib/debug-types.ts`：`DebugSnapshotResponse`、`DebugSessionSummary`、`DebugSessionDetail`；`lib/debug-snapshot.ts`：`buildDebugSnapshot()`；`app/api/agent/debug/route.ts`：`GET()` | wrapper／流定义驻留集合，摘要与详情含各自快照时钟；读取不启动 wrapper、不续租、不开流、不调用 `send()`。明细会查询保活 provider 状态，摘要只计登记数量；每源异常回退不等于健康。 |
-| `lib/rpc-manager.ts`：`AgentSessionWrapper.getDebugSnapshot()`、`send()` 的 `get_state` 分支 | `subagent` 实为 `suppressCompletionNotifications`，侧聊也可为 true。`dashboardRole()` 优先目录 side 关系；侧聊计入 ordinary，已确认侧聊从标志子代理数排除，角色子代理数兼容目录 subagent 关系。目录缺失仍存在身份回退限制。 |
+| `lib/agent-session-wrapper.ts`：`AgentSessionWrapper.getDebugSnapshot()`、`send()` 的 `get_state` 分支 | `subagent` 实为 `suppressCompletionNotifications`，侧聊也可为 true。`dashboardRole()` 优先目录 side 关系；侧聊计入 ordinary，已确认侧聊从标志子代理数排除，角色子代理数兼容目录 subagent 关系。目录缺失仍存在身份回退限制。 |
 | `lib/agent-client.ts`：`agentStatusUrl()`；`app/api/agent/[id]/route.ts`：`GET()`；上述 `send()` | `systemPrompt=0`，只查已有存活 wrapper，冷会话返回 `running=false`；模型／思考字段来自当前状态。`get_state` 不更新最近命令或 idle；接口可能等待扩展绑定，本页需保持超时取消。响应仍有其他字段，不扩大本模块缓存与复制范围。 |
 | `components/debug-panel-state.ts`：`createDebugPoller()`、`groupDebugSessions()`、`debugStatusState()`、`debugServerClock()` 及格式化辅助 | 单在途、5 秒取消、隐藏暂停、失败保留原采样时间；普通／侧聊／子代理状态判定一致，服务端时间加本页经过时长推算倒计时，不将检查时间当关闭保证。 |
 | `app/api/sessions/route.ts`：`GET()`；`lib/types.ts`：`SessionInfo` 及关系类型；`lib/session-tree.ts`：`projectNameOf()`；`lib/workspace-memory.ts`：`workspaceKeyOf()`；`components/SessionTree.tsx`：`sessionRowTitle()` | 目录提供名称／项目／分支与关系，不是任务执行记录；家族只按委派关系组织，fork／side 独立成根。非驻留父级仅作关系上下文，不增加资源、计数或请求。 |

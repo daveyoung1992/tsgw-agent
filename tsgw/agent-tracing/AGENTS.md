@@ -29,7 +29,7 @@
 | 文件 / 接入点 | 类型、原因与影响 |
 | --- | --- |
 | `lib/pi-types.ts` 的 `AgentSessionLike.agent.streamFunction` | 必要宿主类型：补充 SDK 公开的可写请求边界；可选以兼容既有测试 session，不改变 SDK 接口。 |
-| `lib/rpc-manager.ts` 的 `AgentSessionWrapperOptions`、constructor | 必要注册：每 wrapper 建立一个 tracer，须早于 startup notices 的 `emit()`；子代理只传 profile 与父 session ID，不传任务或路径。 |
+| `lib/agent-session-wrapper.ts` 的 `AgentSessionWrapperOptions`、constructor | 必要注册：每 wrapper 建立一个 tracer，须早于 startup notices 的 `emit()`；子代理只传 profile 与父 session ID，不传任务或路径。 |
 | `lib/rpc-manager.ts` 的 `startRpcSession()`、`lib/subagent-runtime.ts` 的新子代理创建入口 | 必要认证接线：经 `createTracingAgentSessionFromServices()` 创建，在 wrapper/tracer 建立与 `beginExtensionBinding()` 前记录来源；透传完整 SDK 参数和返回值，保留宿主对 `modelFallbackMessage` 的处理及生命周期。重开子代理仍走普通入口。`TurnLimitedSession` 从同一创建入口推导 SDK 会话类型，继续使用原生 `finishTurn`。 |
 | `AgentSessionWrapper.start()` 原始 `inner.subscribe` | 必要事件边界：在客户端投影、重播和 SSE 监听之前消费原始生命周期；浏览器连接数不影响采集。 |
 | `AgentSessionWrapper.emit()` | 现有错误捕获的局部 scope：关联原有错误到相应 span，不重复 capture，也不改变错误内容/过滤。 |

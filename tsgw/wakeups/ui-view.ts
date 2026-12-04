@@ -21,6 +21,7 @@ const EN = {
 type Key = keyof typeof EN;
 const MESSAGES: Record<Locale, Record<Key, string>> = {
   en: EN,
+  ko: EN,
   "zh-CN": {
     title: "唤醒", close: "关闭", loading: "正在读取…", empty: "暂无唤醒任务。",
     clear: "清理", clearing: "正在清理…", clearFailed: "清理结果未确认，请刷新后查看。",

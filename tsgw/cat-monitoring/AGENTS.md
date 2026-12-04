@@ -43,8 +43,8 @@
 | `lib/agent-client.ts` 的 sendAgentCommand | 调用 reportCatError；保留异常重抛、4xx 不报告、5xx/2xx error 报告，以及 2xx 无效 JSON 报告后仍返回 undefined。上游斜杠命令参数补全的 AbortSignal 传给 fetch，正常取消沿用模块的 AbortError 忽略规则。 |
 | `lib/agent-event-connection.ts` 的 ensureConnected / open / fail | 原失败边界调用 capture；manual close、换会话、页面释放不报告，沿用宿主重连机制。 |
 | `lib/agent-event-stream.ts` 的 publishSession catch | 报告启动失败并发 startup_error；保留普通中断/关闭行为。 |
-| `app/api/agent/new/route.ts` 的 POST / `app/api/agent/[id]/route.ts` 的 POST / GET | 经模块入口采集；保留 source、operation、session 与响应内容。已有会话 POST 的 catch 按实际上游状态（404 或 500）报告；GET 捕获 `get_state` 的异常并按 500 报告，冷会话的正常响应不采集。 |
-| `lib/rpc-manager.ts` 的 AgentSessionWrapper.emit / constructor | tracer 先于首次通知就绪；原始 emission 在其局部 scope 内采集一次，初始 session_start 的 extension_error 转启动通知并提前 return 前须已采集。重播和多浏览器订阅不重复采集，不迁入逐浏览器 SSE 转发。 |
+| `app/api/agent/new/route.ts` 的 POST / `app/api/agent/[id]/route.ts` 的 POST / GET | 经模块入口采集；保留 source、operation、session 与响应内容。已有会话 POST 按上游 HTTP 状态报告 404 和 5xx，GET 报告 `get_state` 的 5xx。沿用上游的命令拒绝状态及正常冷会话响应。 |
+| `lib/agent-session-wrapper.ts` 的 AgentSessionWrapper.emit / constructor | tracer 先于首次通知就绪；原始 emission 在其局部 scope 内采集一次，初始 session_start 的 extension_error 转启动通知并提前 return 前须已采集。重播和多浏览器订阅不重复采集，不迁入逐浏览器 SSE 转发。 |
 | `hooks/useAgentSession.ts` 的 `ensureNewSession()` | 调用公共 `reportCatError()`，覆盖 `ensure_session` 请求异常及非成功响应的 5xx；保留缺失 cwd 的提示与草稿恢复行为。 |
 | `tsgw/im/telemetry.ts` 的 `reportImError` | 复用公共 `reportCatError`，仅为 IM 服务端捕获建立原生独立 current/isolation scope 并保留 client / initialScope，避免含凭据的管理请求及聊天上下文附带上报；浏览器提交静态错误和操作标签；IM 设置请求另带用途、方法、响应是否收到及真实状态码、标准异常类别和浏览器在线线索，不含请求/响应正文、原始异常内容或项目路径，沿用 SDK 默认 scope。全局 CAT 采集策略不变。回归在 IM 模块使用真实 SDK 内存 transport，普通 CAT 采集保持原样。 |
 | `tsgw/agent-tracing/policy.test.mjs` | 从 ../cat-monitoring/server 获取配置，验证 Node 初始化与独立 tracing policy。 |

@@ -108,6 +108,7 @@ test("exclusive creation refuses an existing file without replacing its bytes", 
   const f = await fixture(t);
   const manager = SessionManager.create(f.cwd, join(f.dir, "sessions"));
   const file = manager.getSessionFile();
+  await mkdir(dirname(file), { recursive: true });
   await writeFile(file, "existing file must survive\n");
   t.mock.method(SessionManager, "create", () => manager);
   assert.throws(() => createWakeupSession(f.cwd), { code: "EEXIST" });

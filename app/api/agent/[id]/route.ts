@@ -4,7 +4,7 @@ import { resolveSessionPath } from "@/lib/session-reader";
 import { startRpcSession, getRpcSession, setRpcSessionTools } from "@/lib/rpc-manager";
 import { cwdMissingBody, missingCwdFromBody } from "@/lib/missing-cwd";
 import { EXTENSION_REPORTED_CODE } from "@/lib/agent-client";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, httpErrorStatus, refusal } from "@/lib/errors";
 
 // POST /api/agent/[id] - Send a command to an existing session
 export async function POST(
@@ -16,14 +16,16 @@ export async function POST(
   let promptAccepted = false;
 
   try {
-    const body = await req.json() as { type: string; [key: string]: unknown };
+    const body = await req.json().catch(() => {
+      throw refusal("Request body must be JSON", 400);
+    }) as { type: string; [key: string]: unknown };
     commandType = typeof body.type === "string" ? body.type : undefined;
     const requestedToolNames = body.toolNames;
     if (
       requestedToolNames !== undefined
       && (!Array.isArray(requestedToolNames) || requestedToolNames.some((name) => typeof name !== "string"))
     ) {
-      throw new Error("toolNames must be an array of strings");
+      throw refusal("toolNames must be an array of strings", 400);
     }
     const toolNames = requestedToolNames as string[] | undefined;
 
@@ -66,8 +68,10 @@ export async function POST(
   } catch (error) {
     // Read by its fields: the wrapper that threw may come from another route's bundle.
     const missingCwd = missingCwdFromBody(error);
-    const status = (error as { status?: number })?.status === 404 ? 404 : 500;
-    reportCatError(error, { source: "agent-api", operation: commandType, session_id: id, status });
+    const status = httpErrorStatus(error);
+    if (status === 404 || status >= 500) {
+      reportCatError(error, { source: "agent-api", operation: commandType, session_id: id, status });
+    }
     return NextResponse.json({
       error: errorMessage(error),
       ...(missingCwd ? cwdMissingBody(missingCwd) : {}),
@@ -97,7 +101,10 @@ export async function GET(
     if (new URL(req.url).searchParams.get("systemPrompt") === "0") delete state.systemPrompt;
     return NextResponse.json({ running: true, state });
   } catch (error) {
-    reportCatError(error, { source: "agent-api", operation: "get_state", session_id: id, status: 500 });
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    const status = httpErrorStatus(error);
+    if (status >= 500) {
+      reportCatError(error, { source: "agent-api", operation: "get_state", session_id: id, status });
+    }
+    return NextResponse.json({ error: errorMessage(error) }, { status });
   }
 }

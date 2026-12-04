@@ -42,6 +42,7 @@ const DETAIL_EN = {
 export type DebugDetailKey = keyof typeof DETAIL_EN;
 export const DEBUG_DETAIL_MESSAGES: Record<Locale, Record<DebugDetailKey, string>> = {
   en: DETAIL_EN,
+  ko: DETAIL_EN,
   "zh-CN": {
     "detail.created": "创建 {time}",
     "detail.opened": "打开 {time}",

@@ -1,7 +1,8 @@
-import { accessSync, constants, realpathSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { allowFileRoot } from "../../lib/allowed-roots";
+import { writeUnflushedSession } from "../../lib/session-file-write";
 import { cacheSessionPath, invalidateSessionListCache } from "../../lib/session-reader";
 
 /** Persist an ordinary empty session without constructing any agent or loading project resources. */
@@ -17,11 +18,10 @@ export function createWakeupSession(cwd: string, title?: string, sessionDir?: st
 
   const manager = SessionManager.create(directory, sessionDir);
   if (title?.trim()) manager.appendSessionInfo(title.trim());
-  const header = manager.getHeader();
   const file = manager.getSessionFile();
-  if (!header || !file) throw new Error("SDK did not create a session header and file path");
-  const content = [header, ...manager.getEntries()].map((entry) => JSON.stringify(entry)).join("\n") + "\n";
-  writeFileSync(file, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
+  if (!file || !writeUnflushedSession(manager, file, 0o600)) {
+    throw new Error("SDK did not create a session header and file path");
+  }
   // The SDK manager still considers its initial buffer unflushed. Never return
   // or reuse it: the next owner must reopen this newly persisted file.
   const sessionId = manager.getSessionId();

@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { Script, createContext } from "node:vm";
-import ts from "typescript";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
 
@@ -11,28 +8,13 @@ const jiti = createJiti(import.meta.url, { alias: { react: shimPath } });
 const { renderHook } = await import(shimPath);
 const { useNoticeDismiss } = await jiti.import("./useNoticeDismiss.ts");
 
-const source = ts.createSourceFile("useAgentSession.ts", await readFile(new URL("../../hooks/useAgentSession.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
-const dismissSource = ts.createSourceFile("useNoticeDismiss.ts", await readFile(new URL("./useNoticeDismiss.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
-const nodes = [];
-function visit(node) { nodes.push(node); ts.forEachChild(node, visit); }
-visit(source);
-const reducerNames = ["markOldestNoticeExiting", "fillPendingNotices", "noticeReducer"];
-const declarations = reducerNames.map((name) => nodes.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name).getText(source));
-const dismiss = dismissSource.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "useNoticeDismiss");
-assert.ok(dismiss, "module exposes the targeted dismiss hook");
-const script = new Script(ts.transpileModule(`
-  const MAX_NOTICES = 5;
-  ${declarations.join("\n")}
-`, { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText);
+const { noticeReducer } = await jiti.import("../../lib/notice-queue.ts");
 const notice = (id, exiting = false) => ({ id, message: id, type: "info", exiting });
 function setup(visible, pending = [], paused = null) {
   const state = { value: { visible, pending }, paused };
-  const context = createContext({
-    dispatchNotice: (action) => { state.value = context.noticeReducer(state.value, action); },
-    setPausedNoticeId: (update) => { state.paused = update(state.paused); },
-  });
-  script.runInContext(context);
-  const hook = renderHook(() => useNoticeDismiss(context.dispatchNotice, context.setPausedNoticeId));
+  const dispatchNotice = (action) => { state.value = noticeReducer(state.value, action); };
+  const setPausedNoticeId = (update) => { state.paused = update(state.paused); };
+  const hook = renderHook(() => useNoticeDismiss(dispatchNotice, setPausedNoticeId));
   return { state, dismiss: hook.result };
 }
 const ids = (items) => Array.from(items, (item) => item.id);

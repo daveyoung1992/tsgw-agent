@@ -34,9 +34,10 @@ const EN = {
 
 export type DebugPageKey = keyof typeof EN;
 
-/** Every locale carries every key of EN; the annotation is what holds them together. */
+/** Fork-specific labels use English when the selected locale has no dictionary. */
 export const DEBUG_PAGE_MESSAGES: Record<Locale, Record<DebugPageKey, string>> = {
   en: EN,
+  ko: EN,
   "zh-CN": {
     ...DASHBOARD_MESSAGES["zh-CN"],
     ...DENSITY_MESSAGES["zh-CN"],
