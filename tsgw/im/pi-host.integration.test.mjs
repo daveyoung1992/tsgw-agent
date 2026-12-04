@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -99,10 +99,11 @@ for (const chatOnly of [false, true]) {
     assert.equal(entries.filter((entry) => entry.type === "message" && entry.message.role === "user").length, 2);
     assert.equal(entries.filter((entry) => entry.type === "custom_message" && entry.customType === IM_NOTIFICATION_TYPE).length, 1);
     assert.ok(buildSessionContext(entries).messages.some((message) => message.role === "custom" && message.customType === IM_NOTIFICATION_TYPE));
-    const reopened = SessionManager.open(f.session.sessionFile);
+    const reopened = SessionManager.open(f.session.sessionFile, f.directory);
     assert.deepEqual(resolveImReplyHandle(reopened, f.handle.id), f.handle);
-    const branched = SessionManager.open(f.session.sessionFile);
-    branched.createBranchedSession(branched.getLeafId());
+    const branched = SessionManager.open(f.session.sessionFile, f.directory);
+    const branchFile = branched.createBranchedSession(branched.getLeafId());
+    assert.equal(dirname(branchFile), f.directory);
     assert.equal(resolveImReplyHandle(branched, f.handle.id), undefined);
     assert.equal(f.sent.length, 1);
   });
