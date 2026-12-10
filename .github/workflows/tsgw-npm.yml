@@ -192,6 +192,8 @@ jobs:
     timeout-minutes: 20
     # 与 npm 可信发布配置里的 Environment name 完全一致。
     environment: npm
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
     # 同一个包的发布必须跨 ref 串行：不同 v* 标签各自排队，不会并行改写 latest。
     concurrency:
       group: tsgw-npm-publish
@@ -344,6 +346,7 @@ jobs:
       # --tag 只影响本次发布的 dist-tag，属于 publish 自身；
       # 本工作流不调用 npm dist-tag，因此不需要额外的 dist-tag 权限。失败不自动重试。
       - name: Publish with trusted publishing (OIDC)
+        id: publish
         if: steps.gate.outputs.should_publish == 'true'
         run: |
           set -euo pipefail
@@ -352,57 +355,7 @@ jobs:
             --registry https://registry.npmjs.org \
             --tag "$DIST_TAG" \
             --provenance
-
-      # 只读确认产物可解析；新版本传播滞后返回 E404 是正常的，绝不是重发依据。
-      - name: Confirm the version is served (read-only)
-        if: steps.gate.outputs.should_publish == 'true'
-        run: |
-          set -euo pipefail
-          verified=0
-          for attempt in $(seq 1 12); do
-            if npm view "$PKG_NAME@$PKG_VERSION" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
-              echo "registry serves $PKG_NAME@$PKG_VERSION (attempt $attempt)"
-              verified=1
-              break
-            fi
-            sleep 10
-          done
-          if [ "$verified" -ne 1 ]; then
-            echo "::warning::$PKG_NAME@$PKG_VERSION is published but not visible yet; this is registry propagation, never a reason to republish."
-          fi
-          npm view "$PKG_NAME" dist-tags --json --registry https://registry.npmjs.org || true
-
-      # npm 已发布后才请求国内镜像同步；队列受理不代表同步完成。
-      # 镜像失败只告警，不改变 npm 发布结果，也不重发 npm 包。
-      - name: Request npmmirror sync
-        id: mirror
-        if: steps.gate.outputs.should_publish == 'true'
-        run: |
-          node --input-type=module <<'NODE'
-          import { appendFile } from "node:fs/promises";
-
-          const { PKG_NAME, GITHUB_OUTPUT } = process.env;
-          let status = "failed";
-          try {
-            const response = await fetch(`https://registry-direct.npmmirror.com/-/package/${PKG_NAME}/syncs`, {
-              method: "PUT",
-              headers: { "Content-Type": "application/json", Accept: "application/json" },
-              body: "{}",
-              redirect: "error",
-              signal: AbortSignal.timeout(30_000),
-            });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            const task = await response.json();
-            if (task?.ok !== true || typeof task.id !== "string" || !task.id || task.state === "error") {
-              throw new Error("mirror did not accept a sync task");
-            }
-            console.log(`npmmirror sync requested: ${JSON.stringify({ package: PKG_NAME, taskId: task.id })}`);
-            status = "requested";
-          } catch (error) {
-            console.log(`::warning::npmmirror sync request failed (${error.message}); npm is already published. Do not republish.`);
-          }
-          await appendFile(GITHUB_OUTPUT, `status=${status}\n`);
-          NODE
+          echo "published=true" >> "$GITHUB_OUTPUT"
 
       - name: Summarize the publish
         if: always()
@@ -416,10 +369,31 @@ jobs:
             echo '| version | `${{ needs.build.outputs.version }}` |'
             echo '| dist-tag | `${{ needs.build.outputs.tag }}` |'
             echo '| publish decision | `${{ steps.gate.outputs.should_publish }}` |'
-            echo '| npmmirror sync | `${{ steps.mirror.outputs.status || 'not requested' }}` |'
             echo '| ref | `${{ github.ref }}` |'
             echo '| commit | `${{ github.sha }}` |'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  mirror:
+    name: Verify npmmirror availability
+    needs: [build, publish]
+    if: needs.publish.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      DIST_TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Wait for npm and verify npmmirror
+        run: node tsgw/release/mirror.mjs
 
   # 与 publish 并行，失败保留红色 job 供单独重跑，不阻断或重发 npm。
   cat-upload:

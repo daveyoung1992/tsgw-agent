@@ -44,16 +44,17 @@ git push origin "v$release_version"
 
 ### 发布验收
 
-从本次流水线读取实际版本和 SHA，分别检查构建、npm 与 CAT job，随后回读官方注册表：
+从本次流水线读取实际版本和 SHA，分别检查构建、npm、镜像与 CAT job。需要手动核验时，回读 npm 和国内镜像：
 
 ```sh
 gh run list --repo tossp/tsgw-agent --workflow tsgw-npm.yml --branch tsgw --limit 5
 npm view tsgw-agent dist-tags --json --registry=https://registry.npmjs.org
 # 将版本占位符替换为本次发布日志中的值。
 npm view tsgw-agent@X.Y.Z-dev.N.A.gSHA version dist.integrity --json --registry=https://registry.npmjs.org
+npm view tsgw-agent@next version dist.integrity --json --prefer-online --registry=https://registry.npmmirror.com
 ```
 
-精确版本可见、目标标签指向该版本后，才确认注册表验收完成。npm 已受理但仍在处理或传播时，CI 可能成功而查询暂时返回 `404`；继续只读核验，不重复发布。镜像同步请求返回任务 ID 只代表已受理，不代表镜像已更新。
+官方包元数据要同时包含精确版本和指向它的目标标签。国内镜像还要返回相同的 `dist.integrity`。发布已受理但仍在传播时，继续只读核验。镜像验收以 `mirror` job 摘要中的 `verified` 为准。
 
 ## 工作流与产物
 
@@ -63,6 +64,7 @@ npm view tsgw-agent@X.Y.Z-dev.N.A.gSHA version dist.integrity --json --registry=
 | --- | --- |
 | `build` | 干净安装 → lint、类型检查、全量源测试和 release/CAT 契约测试 → 派生版本并核对字段 → 生产构建 → 打包 → 从 tgz 全新安装并验证 CLI、登录和原生终端。 |
 | `publish` | 只消费同次构建的 `tsgw-npm-<version>` artifact，校验唯一 tgz、`SHA256SUMS`、包身份、版本、通道和 `release.json` 后通过 OIDC 发布；不重新构建。artifact 保留 7 天。 |
+| `mirror` | npm 发布成功后，等待官方源可见，按需请求国内镜像同步并回读。验收结果写入本 job 的摘要。 |
 | `cat-upload` | 仅 `tsgw` 分支消费同次构建的 S3 原始 JS/map，独立创建 CAT Release 并补传映射。见 [CAT 归档与补传](../cat-monitoring/BUILD.md)。 |
 
 `tsgw` 构建先离线生成并归档 JS/map，S3 保存成功后才移除 npm 构建目录中的 map。S3 归档失败阻断构建；`publish` 和 `cat-upload` 都只依赖 `build`，CAT 上传失败不会阻止 npm 发布。稳定标签保留原构建行为，不启用这套分支专用归档。
@@ -74,7 +76,7 @@ npm view tsgw-agent@X.Y.Z-dev.N.A.gSHA version dist.integrity --json --registry=
 - 精确版本预检只有 HTTP `404` 放行；`200` 表示已存在，其他状态、超时和网络错误均阻断。
 - 稳定发布不得降低 `latest`；只有首次暂存的确切占位值 `0.0.0-stage` 按尚无稳定版处理，其他异常值不放行。
 - workflow 按 ref 串行，publish 再用固定组 `tsgw-npm-publish` 跨 ref 串行，均不取消进行中的运行。
-- npm 发布成功且未跳过时才请求 npmmirror 同步；同步无 npm 凭据、不自动重试，失败只告警，不改变 npm 结果。
+- 镜像 job 每 30 秒读一次包元数据，最多用 31 次读请求等待官方源。官方可见后给国内镜像约一分钟自行更新。若国内源仍落后，再确认官方标签后最多发一次同步请求，并用最多 11 次读请求验收国内源。超时单独告警，保留 npm 发布结果。镜像 job 无 npm 凭据。
 
 版本、打包和冒烟脚本入口及升级检查见 [模块规则](AGENTS.md)。
 

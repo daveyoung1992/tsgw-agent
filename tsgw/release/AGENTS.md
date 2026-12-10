@@ -5,6 +5,7 @@
 本模块集中维护 fork 的版本派生、打包校验、安装冒烟、发布工作流契约测试，以及 CLI/Web 共用的包身份和更新通道规则。保持既有发布、安装及更新行为。操作说明见 [README.md](README.md)，CAT 归档与独立补传见 [BUILD.md](../cat-monitoring/BUILD.md)。
 
 - `version.mjs`：`deriveRelease()`、`prepareVersion()`；默认以调用者工作目录为项目根，仅 CI 赋值版本字段。
+- `mirror.mjs`：独立验收官方 npm 与国内镜像，按需发一次同步请求，并回读标签、版本和完整性。运行仅依赖 Node 和仓库 manifest。
 - `pack.mjs`：`verifyPack()`、`readPackResult()`、`packRelease()`；校验生产构建和包内容，生成原有归档与摘要。
 - `smoke.mjs`：安装已打包产物，在独立临时 prefix 中验证 CLI、生产启动、登录和原生终端；`terminal-output.mjs` 重组 SSE 输出。
 - `smoke-environment.mjs`：仅测试子进程的环境允许列表、私有 HOME/agent/npm cache/双 npmrc，以及基于已验 tgz 精确 file 来源的临时 npm 12 生命周期放行；不继承宿主运行时、代理或凭据。
@@ -25,6 +26,7 @@ CAT 归档和补传属于 `../cat-monitoring/`；登录与 Playwright 登录辅�
 | `app/api/app-update/route.ts`：helper import | Web 更新端点以本模块选择包及通道，使用上游刷新缓存、超时及响应契约；`PI_OFFLINE` 或 `PI_WEB_SKIP_VERSION_CHECK=1` 时跳过请求 |
 | `lib/pi-web-options.test.mjs`：helper require | 测试跟随新路径，保留命令名断言 |
 | `.github/workflows/tsgw-npm.yml`：`Release helper tests`、版本/打包/冒烟、CAT 归档/补传步骤 | 调用新路径；测试步骤逐模块要求 `tsgw/release/*.test.mjs` 与 `tsgw/cat-monitoring/*.test.mjs` 非空，然后显式运行两者 |
+| `.github/workflows/tsgw-npm.yml`：`publish.outputs.published` 和 `mirror` job | 仅成功执行发布才启动镜像验收。独立 job 使用只读仓库权限，等待传播期间释放 npm 发布并发组 |
 | `.github/workflows/tsgw-npm-bootstrap.yml`：版本公式注释 | 仅修正文档性源码路径，初始化与认证行为不变 |
 | `package.json`：`files`、`scripts.test` | 原始运行时文件与模块正式文档必须入包；`npm test` 的 `tsgw/**/*.test.mjs` 包含 release 在内的全部模块，CI 同时显式定向 release 与 CAT |
 | `tsgw/AGENTS.md`：公共入口、文档与测试发现约定 | 常规测试覆盖全部模块，CI 对 release 与 CAT 另保留显式非空测试入口 |
