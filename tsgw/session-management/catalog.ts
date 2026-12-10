@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { listAllSessions, mergeSessionLists } from "../../lib/session-reader";
 import type { SessionInfo } from "../../lib/types";
 
-export function sessionDirectoryKey(cwd: string): string {
+function sessionDirectoryKey(cwd: string): string {
   let path = resolve(cwd);
   try { path = realpathSync(path); } catch { /* Deleted projects can retain readable sessions. */ }
   return process.platform === "win32" ? path.toLowerCase() : path;

@@ -27,7 +27,6 @@
 | [cors](cors/AGENTS.md) | `index.ts`：Origin 匹配、Host 合并、CORS proxy 包装 | [配置与接入](cors/README.md) |
 | [agent-tracing](agent-tracing/AGENTS.md) | `index.ts`：tracer、`createTracingAgentSessionFromServices`；`policy.ts`：初始化策略 | 模块规则 |
 | [wakeups](wakeups/AGENTS.md) | `index.ts`：全局状态入口／类型；`server.ts`：工具、runtime、observer、查询与终态清理 | [行为与设计](../docs/tsgw-wakeups-design.md)；[调用技能](wakeups/skills/tsgw-session-wakeup/SKILL.md) |
-| [im](im/AGENTS.md) | `index.ts`：微信设置；`server.ts`：初始化、管理 API 与发送工具 | [微信操作](im/README.md)、[通知与发送](im/DESIGN.md) |
 
 ## 接入与上游改动清单
 

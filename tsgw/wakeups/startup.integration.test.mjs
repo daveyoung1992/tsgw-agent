@@ -17,7 +17,6 @@ const { createWakeupSession } = await jiti.import("./new-session.ts");
 const { getWakeupStateFile, peekWakeupRuntime } = await jiti.import("./host.ts");
 const { registerNodeInstrumentation } = await jiti.import("../../instrumentation-node.ts");
 const runtimeKey = Symbol.for("pi-web.wakeupRuntime");
-const imKey = Symbol.for("pi-web.im.service");
 
 async function eventually(check) {
   const until = Date.now() + 5000;
@@ -29,10 +28,9 @@ test("Node instrumentation restores pending without a browser request, session s
   const directory = await mkdtemp(join(tmpdir(), "wakeup-instrumentation-"));
   const agentDir = join(directory, "agent"), cwd = join(directory, "project");
   await mkdir(cwd);
-  const previousDir = process.env.PI_CODING_AGENT_DIR, previousRuntime = globalThis[runtimeKey], previousIm = globalThis[imKey];
+  const previousDir = process.env.PI_CODING_AGENT_DIR, previousRuntime = globalThis[runtimeKey];
   process.env.PI_CODING_AGENT_DIR = agentDir;
   delete globalThis[runtimeKey];
-  delete globalThis[imKey];
   const target = createWakeupSession(cwd, "startup target");
   const stateFile = getWakeupStateFile();
   const at = new Date().toISOString();
@@ -48,16 +46,11 @@ test("Node instrumentation restores pending without a browser request, session s
   t.after(async () => {
     peekWakeupRuntime()?.dispose();
     await eventually(() => !existsSync(join(dirname(stateFile), "owner.lock")));
-    if (globalThis[imKey]) await (await globalThis[imKey]).close();
-    if (previousIm === undefined) delete globalThis[imKey]; else globalThis[imKey] = previousIm;
     if (previousRuntime === undefined) delete globalThis[runtimeKey]; else globalThis[runtimeKey] = previousRuntime;
     if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousDir;
     await rm(directory, { recursive: true, force: true });
   });
   registerNodeInstrumentation();
-  // Both startup imports must finish while the temporary agent directory is active.
-  await eventually(() => !!globalThis[imKey]);
-  await globalThis[imKey];
   await eventually(() => peekWakeupRuntime()?.list().some(item => item.wakeupId === task.wakeupId));
   const runtime = peekWakeupRuntime();
   const result = await runtime.query({ wakeup_id: task.wakeupId });

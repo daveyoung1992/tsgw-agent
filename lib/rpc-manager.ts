@@ -5,7 +5,6 @@ import { existsSync } from "fs";
 import { createTracingAgentSessionFromServices } from "../tsgw/agent-tracing";
 import { createSessionOwnerAccess, createWakeupExtension, getWakeupRuntime } from "../tsgw/wakeups/server";
 import { createSessionManagementExtension } from "../tsgw/session-management";
-import { createImExtension, installChatOnlyImReply } from "../tsgw/im/server";
 import { llamaCppExtension } from "./pi-sdk-internals";
 import { resolveVisibleModels, selectInitialModelScope } from "./model-scope";
 import { findDeferredModel, findDeferredStartupModel, rememberProviderModels } from "./deferred-provider-models";
@@ -901,7 +900,6 @@ export async function startRpcSession(
               createReadOnlyMcpPolicyExtension(),
               createWakeupExtension(initializeWakeups()),
               createSessionManagementExtension(),
-              ...(!isSideChat ? [createImExtension()] : []),
               ...(sideChatTools
                 ? [createSideChatToolPolicyExtension(resolveShellTools(
                     sideExecutableToolNames(pinnedToolNames, sideSystemMessages),
@@ -1023,8 +1021,6 @@ export async function startRpcSession(
         ? subagentToolOptions(subagentResources)
         : toolsOption !== undefined ? { tools: toolsOption } : {}),
     });
-
-    if (chatOnly && !isSideChat && !subagentResources) installChatOnlyImReply(inner);
 
     // A pinned selection replaces only the coding tools of the SDK's initial loadout, which
     // already holds the extension tools pi activates on registration and whatever
