@@ -206,9 +206,7 @@ test("all wakeup tools default to codemode, refuse direct calls and retain struc
     const declaredNames = declared.map((tool) => tool.name);
     for (const name of WAKEUP_TOOL_NAMES) assert.equal(declaredNames.includes(name), false, name);
     const codemode = declared.find((tool) => tool.name === "codemode");
-    for (const name of WAKEUP_TOOL_NAMES) assert.ok(codemode.description.includes(name), name);
-    for (const name of removed) assert.equal(codemode.description.includes(name), false, name);
-    assert.ok(codemode.description.includes("do not sleep or poll"), "schedule guidance must reach codemode");
+    assert.ok(codemode?.description.includes("api("), "codemode advertises tool discovery");
     assert.deepEqual(outcomes.map((item) => item.name), ["schedule_wakeup", "query_wakeups", "cancel_wakeup", "query_wakeups", "close_wakeup", "query_wakeups", "clear_wakeup", "clear_wakeup"]);
     for (const item of outcomes) {
       assert.equal(item.isError, item.name === "clear_wakeup", item.name);
@@ -224,12 +222,15 @@ test("all wakeup tools default to codemode, refuse direct calls and retain struc
           found: (await searchTools(name)).some(tool => tool.name === name),
           described: (await describeTool(name)) !== undefined, rejected });
       }
-      return rows;
+      return { declarations: await api(...${JSON.stringify(WAKEUP_TOOL_NAMES)}), rows };
     ` }), answer()]);
-    await session.prompt("Verify removed tools cannot be discovered or called");
+    await session.prompt("Discover supported wakeup tools and verify removed ones are unavailable");
     const discovery = session.agent.state.messages.findLast(message => message.role === "toolResult" && message.toolName === "codemode");
     assert.equal(discovery.isError, false, textOf(discovery));
-    assert.deepEqual(JSON.parse(textOf(discovery).split("Output:\n")[1]), removed.map(name => ({ name, listed: false, found: false, described: false, rejected: true })));
+    const { declarations, rows } = JSON.parse(textOf(discovery).split("Output:\n")[1]);
+    for (const name of WAKEUP_TOOL_NAMES) assert.ok(declarations.includes(name), name);
+    assert.ok(declarations.includes("do not sleep or poll"), "schedule guidance must reach codemode");
+    assert.deepEqual(rows, removed.map(name => ({ name, listed: false, found: false, described: false, rejected: true })));
     assert.deepEqual(f.runtime.list(), []);
     // The delayed follow-up was accepted while the script ran, then consumed after it returned.
     assert.equal(notifications(source.manager).length, 1);

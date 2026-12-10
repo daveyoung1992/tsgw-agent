@@ -54,7 +54,7 @@
 - wrapper owner、启动/关闭、prompt admission、MCP、Stop/Recall、压缩和 shell 时序变化时，复核 `host.ts` 与 `session-owner.ts`。投递接受边界、`agent_settled`、重试/compaction、entry 落盘和消息/entry 关联变化时，复核 observer 与真实 SDK 回归。
 - `clearQueue()` 不提供逐条 custom 通知标识；不得据其结果展示逐条已撤回。调度 owner 锁不解决多进程同时写同一会话，也不保证恰好一次执行。
 - Node instrumentation、进程信号、HMR 复用、`proper-lockfile` stale/update 与原子文件写入方式变化时，复核恢复、失锁暂停和旧 owner 禁写约束。
-- codemode exposure、显式激活及恢复工具集、资源发现/重载和 launcher 包根 cwd 变化时，复核工具可见性；npm `files` 变化时，确认技能资源仍进入包。
+- codemode exposure、显式激活及恢复工具集、资源发现/重载和 launcher 包根 cwd 变化时，复核工具可见性。Pi 1.9 通过 `api()` 提供工具声明和调用指引，集成测试从真实 codemode 脚本核对。npm `files` 变化时，确认技能资源仍进入包。
 - `message-display.ts` 的 wakeup 锚点应与上游通知分组逻辑并存。未来计时器不计入 `subagentsActive`，不改变上游轮次完成语义。
 - 顶栏 `activeTopPanel`、共享容器定位、窄屏 More、Agents/侧聊和 MiniStrip 行为变化时，复核 wakeup 互斥接线；面板内部继续由模块实现。`ui.test.mjs` 运行真实 React 与隔离 Chromium；`e2e.mjs` 在本 worktree 独占 Next dev 中核验真实 AppShell，仅用合成会话、隔离状态文件与本地 CAT 拦截，验证真实查询／清理 API 及界面交互。
 

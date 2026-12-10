@@ -161,6 +161,7 @@ export interface AgentSessionLike {
   readonly autoRetryEnabled: boolean;
   readonly model: ModelLike | undefined;
   readonly modelRuntime: ModelRuntime;
+  readonly scopedModels?: readonly { model: { provider: string } }[];
   readonly sessionManager: SessionManager;
   readonly settingsManager: SettingsManager;
   /**
