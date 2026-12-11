@@ -40,7 +40,7 @@
 | `lib/session-file-write.ts` | `writeUnflushedSession()` | 复用 Pi 1.8 的空会话落盘逻辑，显式以 `0600` 独占创建目标文件。 |
 | `instrumentation-node.ts` | `registerNodeInstrumentation()` | Node 服务启动时初始化恢复；错误写日志，不改其他 instrumentation 初始化。 |
 | `app/api/tsgw/wakeups/route.ts`、`[wakeupId]/route.ts` | GET；详情路径 DELETE | 查询统一投影、禁缓存、非法过滤返回 400；DELETE 仅由已有 owner 清理单条已保存终态，未知记录 404、非可清理状态 409、不可写 503，不访问会话。 |
-| `components/AppShell.tsx` | 模块 import、全局顶栏、`activeTopPanel`/`toggleTopPanel`、共享面板槽位 | 接入独立 wakeup 按钮、受控开关及 portal 容器；沿用共享顶面板互斥和布局，不在宿主组件实现任务列表或调度。 |
+| `components/AppShell.tsx` | 模块 import、全局顶栏、`activeTopPanel`/`toggleTopPanel`、共享面板槽位 | 接入独立 wakeup 按钮、受控开关及 portal 容器，沿用共享顶面板互斥和布局；任务列表与会话链接由模块渲染。 |
 | `lib/message-display.ts` | `isMessageGroupAnchor()` | 让 wakeup 通知保持独立消息锚点，不改写其他上游分组语义。 |
 | `package.json` | `scripts.test`、`files` | 发现 `tsgw/**/*.test.mjs` 并将技能资源包含在包中。 |
 | `AGENTS.md`、`tsgw/AGENTS.md`、`docs/agents/tools.md` | 模块索引 | 仅维护专用入口、行为文档和技能的链接索引。 |

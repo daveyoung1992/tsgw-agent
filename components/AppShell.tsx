@@ -2556,13 +2556,7 @@ export function AppShell() {
           <WakeupPanelTrigger refreshKey={refreshKey} compact={isMobile}
             open={activeTopPanel === "wakeups"} panelHost={wakeupPanelHost}
             onToggle={() => { setMobileToolbarMoreOpen(false); toggleTopPanel("wakeups"); }}
-            onClose={closeWakeupPanel}
-            onOpenResponse={(id, entryId) => {
-              const target = sessionCatalog.find(session => session.id === id);
-              if (!target) return false;
-              handleSelectSession(target, false, entryId);
-              return true;
-            }} />
+            onClose={closeWakeupPanel} />
           {isMobile && (
             <div
               ref={mobileToolbarRef}

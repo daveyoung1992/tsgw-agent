@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
-import { isPlainActivation, sessionDeepLink } from "@/lib/session-links";
+import { sessionDeepLink } from "@/lib/session-links";
 import type { Locale } from "@/lib/i18n/types";
 import type { WakeupHealth, WakeupQueryItem, WakeupQueryResult } from "./types";
 import { canClearWakeup } from "./cleanup";
@@ -132,7 +132,6 @@ function Health({ health, locale }: { health: WakeupHealth; locale: Locale }) {
 type WakeupPanelProps = {
   refreshKey?: string | number; compact?: boolean;
   open: boolean; onToggle: () => void; onClose: () => void; panelHost: HTMLElement | null;
-  onOpenResponse?: (sessionId: string, entryId: string) => boolean;
 };
 
 function WakeupDetail({ item: current, locale }: { item: WakeupQueryItem; locale: Locale }) {
@@ -167,8 +166,8 @@ function WakeupDetail({ item: current, locale }: { item: WakeupQueryItem; locale
 }
 
 /** A card's native details element keeps its disclosure and focus across list refreshes. */
-export function WakeupRow({ item, locale, onOpenResponse, onNavigate, onClear, clearing, clearDisabled }: {
-  item: WakeupQueryItem; locale: Locale; onOpenResponse?: WakeupPanelProps["onOpenResponse"]; onNavigate?: () => void;
+export function WakeupRow({ item, locale, onClear, clearing, clearDisabled }: {
+  item: WakeupQueryItem; locale: Locale;
   onClear?: (wakeupId: string) => void; clearing?: boolean; clearDisabled?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -185,13 +184,13 @@ export function WakeupRow({ item, locale, onOpenResponse, onNavigate, onClear, c
     {item.status === "pending" && <p className={styles.notice} data-alert={!item.armed || undefined}>{wakeupText(locale, item.armed ? "armed" : "unarmed")}</p>}
     {item.unsaved && <p className={styles.notice} data-alert>{wakeupText(locale, "unsaved")}</p>}
     <div className={styles.links}>
-      <a href={sessionDeepLink(item.sourceSessionId)}>{wakeupText(locale, "source")}</a>
-      <a href={sessionDeepLink(item.targetSessionId)}>{wakeupText(locale, "target")}</a>
-      {item.responseEntryIds?.map((entryId, index) => <a key={entryId} href={sessionDeepLink(item.targetSessionId)} onClick={event => {
-        if (isPlainActivation(event) && onOpenResponse?.(item.targetSessionId, entryId)) {
-          event.preventDefault(); onNavigate?.();
-        }
-      }}>{wakeupText(locale, "response")} {index + 1}</a>)}
+      {item.sourceSessionId === item.targetSessionId ? <>
+        <a href={sessionDeepLink(item.targetSessionId)}>{wakeupText(locale, "sameSession")}</a>
+        <span>{wakeupText(locale, "continueInSameSession")}</span>
+      </> : <>
+        <a href={sessionDeepLink(item.sourceSessionId)}>{wakeupText(locale, "source")}</a>
+        <a href={sessionDeepLink(item.targetSessionId)}>{wakeupText(locale, "target")}</a>
+      </>}
     </div>
     {onClear && canClearWakeup(item) && <button type="button" disabled={clearDisabled} onClick={() => onClear(item.wakeupId)}>{wakeupText(locale, clearing ? "clearing" : "clear")}</button>}
     <details className={styles.disclosure} onToggle={event => setExpanded(event.currentTarget.open)}>
@@ -201,7 +200,7 @@ export function WakeupRow({ item, locale, onOpenResponse, onNavigate, onClear, c
   </li>;
 }
 
-function WakeupPanel({ refreshKey, onOpenResponse, compact, open, onToggle, onClose, panelHost }: WakeupPanelProps) {
+function WakeupPanel({ refreshKey, compact, open, onToggle, onClose, panelHost }: WakeupPanelProps) {
   const { locale } = useI18n();
   const data = useWakeupList(refreshKey, open);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -260,7 +259,7 @@ function WakeupPanel({ refreshKey, onOpenResponse, compact, open, onToggle, onCl
         {data.failed && <p className={styles.notice} role="status">{wakeupText(locale, "readFailed")} <button type="button" onClick={data.refresh}>{wakeupText(locale, "retry")}</button></p>}
         {data.clearFailed && <p className={styles.notice} role="status">{wakeupText(locale, "clearFailed")} <button type="button" onClick={data.refresh}>{wakeupText(locale, "retry")}</button></p>}
         {!data.items.length && !data.failed && <p role="status">{wakeupText(locale, data.health ? "empty" : "loading")}</p>}
-        <ul className={styles.list}>{data.items.map(item => <WakeupRow key={item.wakeupId} item={item} locale={locale} onOpenResponse={onOpenResponse} onNavigate={close}
+        <ul className={styles.list}>{data.items.map(item => <WakeupRow key={item.wakeupId} item={item} locale={locale}
           onClear={id => { void data.clear(id); }} clearing={data.clearing === item.wakeupId}
           clearDisabled={data.clearing !== null || data.health?.state !== "ready" || !data.health.isOwner} />)}</ul>
         {data.nextCursor && <button type="button" className={styles.more} disabled={data.loading || data.clearing !== null} onClick={data.more}>{wakeupText(locale, data.loading ? "loading" : "loadMore")}</button>}

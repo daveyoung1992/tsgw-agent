@@ -402,29 +402,36 @@ test("isolated browser exercises the production component with no real sessions"
         assert.equal(await page.evaluate(() => window.wakeupFixture.requests.filter(request => request.path.endsWith("/page-49")).length), 1);
       } finally { await page.close(); }
     });
-    await t.test("expanded evidence follows list refresh and response links use host entry navigation", async () => {
-      const page = await fixture(browser, bundle, css, { first: result([task("facts")]) });
+    await t.test("expanded evidence follows list refresh and rows link only to their sessions", async () => {
+      const locale = "zh-CN";
+      const page = await fixture(browser, bundle, css, { locale, first: result([
+        task("facts"), task("self", { sourceSessionId: "target/中文", responseEntryIds: ["self-response"] }),
+      ]) });
       try {
         await page.evaluate(detail => {
           window.wakeupFixture.details.facts = detail;
-          window.navigations = [];
-          window.renderWakeups({ sessionId: "fixture-session", onOpenResponse(id, entryId) { window.navigations.push({ id, entryId }); return true; } });
         }, result([task("facts", { message: "Immutable handoff" })]));
-        await page.getByRole("button", { name: /Wakeups/ }).click();
-        await page.locator(".row summary").click();
-        await page.locator(".message").waitFor();
-        assert.equal(await page.locator(".detail").getByText("Received", { exact: true }).count(), 0);
+        await page.locator(".trigger").click();
+        const crossSession = page.locator('[data-wakeup-id="facts"]');
+        const sameSession = page.locator('[data-wakeup-id="self"]');
+        await sameSession.getByText(wakeupText(locale, "continueInSameSession"), { exact: true }).waitFor();
+        assert.equal(await sameSession.getByRole("link").count(), 1);
+        assert.equal(await sameSession.getByRole("link", { name: wakeupText(locale, "sameSession"), exact: true }).getAttribute("href"), "?session=target%2F%E4%B8%AD%E6%96%87");
+        await crossSession.locator("summary").click();
+        await crossSession.getByText("Immutable handoff", { exact: true }).waitFor();
+        const detail = crossSession.locator(".detail");
+        assert.equal(await detail.getByText(wakeupText(locale, "received"), { exact: true }).count(), 0);
         await page.evaluate(() => Object.assign(window.wakeupFixture.first.items[0], {
           status: "run_settled", receivedAt: "2026-11-16T03:00:00Z", settledAt: "2026-11-16T03:01:00Z",
-          updatedAt: "2026-11-16T03:01:00Z", responseEntryIds: ["response-1"],
+          updatedAt: "2026-11-16T03:01:00Z", responseEntryIds: ["response-1", "response-2"],
         }));
         await page.clock.runFor(2500);
-        await page.locator(".detail").getByText("Received", { exact: true }).waitFor();
-        await page.locator(".detail").getByText("Run ended", { exact: true }).waitFor();
+        await detail.getByText(wakeupText(locale, "received"), { exact: true }).waitFor();
+        await detail.getByText(wakeupText(locale, "settled"), { exact: true }).waitFor();
         assert.equal(await page.evaluate(() => window.wakeupFixture.requests.filter(request => request.path.endsWith("/facts")).length), 1);
-        await page.getByRole("link", { name: "Run response 1", exact: true }).click();
-        assert.deepEqual(await page.evaluate(() => window.navigations), [{ id: "target/中文", entryId: "response-1" }]);
-        assert.equal(await page.getByRole("region", { name: /^Wakeups|^唤醒|^喚醒/ }).count(), 0);
+        assert.equal(await crossSession.getByRole("link").count(), 2);
+        assert.equal(await crossSession.getByRole("link", { name: wakeupText(locale, "source"), exact: true }).getAttribute("href"), "?session=source%20%26%20%3F");
+        assert.equal(await crossSession.getByRole("link", { name: wakeupText(locale, "target"), exact: true }).getAttribute("href"), "?session=target%2F%E4%B8%AD%E6%96%87");
       } finally { await page.close(); }
     });
     await t.test("ignores stale refresh replies and keeps global rows when the selected session changes", async () => {
