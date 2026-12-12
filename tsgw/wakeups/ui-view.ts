@@ -20,7 +20,7 @@ const EN = {
   paused: "Scheduling paused", storage_error: "Storage unavailable; scheduling paused",
 } as const;
 type Key = keyof typeof EN;
-const MESSAGES: Record<Locale, Record<Key, string>> = {
+const MESSAGES: Partial<Record<Locale, Record<Key, string>>> = {
   en: EN,
   ko: EN,
   "zh-CN": {

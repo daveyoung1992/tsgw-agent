@@ -40,7 +40,7 @@
 | `components/debug-panel-state.ts`：`createDebugPoller()`、`groupDebugSessions()`、`debugStatusState()`、`debugServerClock()` 及格式化辅助 | 单在途、5 秒取消、隐藏暂停、失败保留原采样时间；普通／侧聊／子代理状态判定一致，服务端时间加本页经过时长推算倒计时，不将检查时间当关闭保证。 |
 | `app/api/sessions/route.ts`：`GET()`；`lib/types.ts`：`SessionInfo` 及关系类型；`lib/session-tree.ts`：`projectNameOf()`；`lib/workspace-memory.ts`：`workspaceKeyOf()`；`components/SessionTree.tsx`：`sessionRowTitle()` | 目录提供名称／项目／分支与关系，不是任务执行记录；家族只按委派关系组织，fork／side 独立成根。非驻留父级仅作关系上下文，不增加资源、计数或请求。 |
 | `components/mcp-config-helpers.ts`：`MCP_SESSION_STATE_KEYS`；`lib/page-debug.ts`：`readHttpProtocol()`、`readPageVisibility()`、`startPageVisibilityTracking()` | MCP 状态翻译与未知值回退；`mcp.active`／`mcp.runActive` 保持独立，执行灯不表示工具调用。本页协议／可见性不能代表其他聊天页的客户端内存或连接池。 |
-| `hooks/useI18n.tsx`：`useI18n()`；`hooks/useTheme.ts`：`useTheme()`；`lib/i18n/types.ts`：`Locale`、`Translate`；`lib/i18n/format.ts`：`translateMessage()`；`lib/clipboard.ts`：`copyText()` | 本地三语言字典、主题与剪贴板依赖；大盘配色局限模块，不扩散自有文案到全局字典。 |
+| `hooks/useI18n.tsx`：`useI18n()`；`hooks/useTheme.ts`：`useTheme()`；`lib/i18n/types.ts`：`Locale`、`Translate`；`lib/i18n/format.ts`：`translateMessage()`；`lib/clipboard.ts`：`copyText()` | 本地三语言字典、主题与剪贴板依赖；未提供本地字典的界面语言回退到英文。大盘配色局限模块，不扩散自有文案到全局字典。 |
 | `package.json`：`scripts.test`；`proxy.ts` 的上述接入 | 保持 `tsgw/**/*.test.mjs` 测试发现及 `/debug` 鉴权回跳；不得因独立页面影响上游 Debug 或聊天。 |
 
 `login2` 仅作视觉参考，可使用公开品牌素材，不依赖其认证状态机或播报。wakeups 查询虽已有独立只读接口，当前 Debug 未消费它；升级时不能自动扩大本页三接口范围。当前数据缺口统一见 [设计说明](DESIGN.md#当前数据缺口)。

@@ -22,7 +22,7 @@
 | `history.ts`、`reconcile.ts` | 会话审计投影及原目标通知补证；只读解析 JSONL。 |
 | `query.ts`、`server-query.ts` | 工具/API 共用过滤、分页、详情和健康投影，以及已有 owner 的终态清理入口；查询不初始化 runtime。 |
 | `cleanup.ts` | 已保存终态的手动清理资格及正常结束／取消／核实关闭的自动清理资格；不包含服务端依赖。 |
-| `ui.tsx`、`ui-view.ts`、`ui.module.css` | 全局面板、单条清理、按需详情、三语文案和响应式样式。 |
+| `ui.tsx`、`ui-view.ts`、`ui.module.css` | 全局面板、单条清理、按需详情、三语文案和响应式样式。模块无本地字典的界面语言回退到英文。 |
 | `*.test.mjs` | 模块实现、SDK/宿主集成、UI、资源和存储验证。 |
 
 关键契约：状态清单 `getAgentDir()/integrations/wakeups/state.json` 是恢复权威；状态写入失败暂停调度；只恢复 pending，逾期 pending 补投一次，dispatching 及后续不自动重投。owner 丢失时停止写入和新发送。通知 received 与所在运行 settled 不代表业务成功；SDK `clearQueue()` 无逐条 custom 消息 ID，Stop/Recall 只能记录不确定。`close_wakeup` 仅关闭已保存且无投递收尾的 unknown，保留证据、关闭时间与处理说明；closed 不因重启或迟到观察重开。已保存且无投递收尾的 run_settled／cancelled／closed 自动移出清单；run_aborted／delivery_failed 保留供用户查看并手动清理，unknown 须先核实关闭。启动 owner 沿用相同自动清理范围，清理失败保留记录并暂停。`clear_wakeup` 与界面单条清理继续接受五类终态；会话与审计不删，记录缺失不代表业务成功。目标必须是普通会话；取消不会删除已创建的空会话。五个唤醒工具默认 `exposure: "codemode"`：默认请求不声明它们，经 codemode 发现并可嵌套调用；上游侧聊工具 allow-list 排除全部五个。管理状态统一以 `query_wakeups` 为准，支持组合 `armed` 布尔过滤；内部 `runtime.list()` 与 `history()` 保留计时器和审计职责，不注册为工具。细节见设计文档，避免在本规则重复维护完整状态说明。

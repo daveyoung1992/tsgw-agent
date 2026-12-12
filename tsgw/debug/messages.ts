@@ -35,7 +35,7 @@ const EN = {
 export type DebugPageKey = keyof typeof EN;
 
 /** Fork-specific labels use English when the selected locale has no dictionary. */
-export const DEBUG_PAGE_MESSAGES: Record<Locale, Record<DebugPageKey, string>> = {
+export const DEBUG_PAGE_MESSAGES: Partial<Record<Locale, Record<DebugPageKey, string>>> = {
   en: EN,
   ko: EN,
   "zh-CN": {

@@ -40,7 +40,7 @@ const DETAIL_EN = {
   "detail.mcpExecutionState": "Agent run active: {state}. This does not indicate an MCP tool call.",
 };
 export type DebugDetailKey = keyof typeof DETAIL_EN;
-export const DEBUG_DETAIL_MESSAGES: Record<Locale, Record<DebugDetailKey, string>> = {
+export const DEBUG_DETAIL_MESSAGES: Partial<Record<Locale, Record<DebugDetailKey, string>>> = {
   en: DETAIL_EN,
   ko: DETAIL_EN,
   "zh-CN": {
