@@ -69,6 +69,7 @@ for (const [thrownStatus, expectedStatus, refusal] of [[404, 404, true], [409, 4
     const registry = globalThis.__piSessions ??= new Map();
     registry.set(id, {
       isAlive: () => true,
+      evictIfDiskAhead: () => false,
       async send() { throw Object.assign(new Error("isolated route failure"), { status: thrownStatus, refusal }); },
     });
     t.after(() => registry.delete(id));
