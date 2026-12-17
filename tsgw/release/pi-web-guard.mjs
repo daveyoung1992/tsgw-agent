@@ -90,7 +90,10 @@ function checkArtifact(mode, e) {
   assert.equal(e.GITHUB_REF, 'refs/heads/tsgw');
   assert.match(e.GITHUB_SHA, /^[a-f0-9]{40}$/);
   assert.match(e.VERSION, channel);
-  assert.equal(e.VERSION.split('-dev.')[1], `${e.GITHUB_RUN_NUMBER}.${e.GITHUB_RUN_ATTEMPT}.g${e.GITHUB_SHA.slice(0, 12)}`);
+  // Only attempt 1 may write. A rerun of the read-only job must verify that same archive.
+  if (mode === 'stage' || mode === 'publish') assert.equal(e.GITHUB_RUN_ATTEMPT, '1');
+  const attempt = mode === 'verify' ? '1' : e.GITHUB_RUN_ATTEMPT;
+  assert.equal(e.VERSION.split('-dev.')[1], `${e.GITHUB_RUN_NUMBER}.${attempt}.g${e.GITHUB_SHA.slice(0, 12)}`);
   if (mode === 'stage') assert.equal(e.GITHUB_EVENT_NAME, 'workflow_dispatch');
   const dir = resolve(e.RUNNER_TEMP, 'pkg');
   const filename = `youngwawapro-tsgw-agent-${e.VERSION}.tgz`;
@@ -130,11 +133,25 @@ function isNewer(next, current) {
   return false;
 }
 
-export async function guard(mode, env, request = fetch) {
+// npm may acknowledge publication several minutes before the version and tag become visible.
+// Retry only GETs in the separate verification job. Pre-publication checks remain single-shot.
+export async function guard(mode, env, request = fetch, wait = delay) {
   const artifact = checkArtifact(mode, env);
   if (mode === 'check') return artifact;
-  for (let attempt = 1; ; attempt++) {
-    const response = await request(url, { redirect: 'error', signal: AbortSignal.timeout(12000), headers: { 'cache-control': 'no-cache' } });
+  const verifying = mode === 'verify';
+  for (let read = 0; read <= 40; read++) {
+    if (read) await wait(30_000);
+    let response;
+    try {
+      response = await request(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(12000), headers: { 'cache-control': 'no-cache' } });
+    } catch (error) {
+      if (verifying && (error.name === 'TimeoutError' || error.name === 'TypeError')) continue;
+      throw error;
+    }
+    if (verifying && (response.status === 404 || response.status === 429 || response.status >= 500)) {
+      await response.body?.cancel();
+      continue;
+    }
     if (mode === 'stage') {
       assert.equal(response.status, 404, 'Only initialize an absent public package');
       return artifact;
@@ -143,19 +160,20 @@ export async function guard(mode, env, request = fetch) {
     const doc = await response.json();
     assert.equal(doc.name, name);
     assert.ok(doc.maintainers.some((user) => user.name === 'youngwawapro'));
-    const current = doc['dist-tags'].next;
+    const current = doc['dist-tags']?.next;
     if (mode === 'publish') {
       assert.equal(doc.versions[env.VERSION], undefined, 'Version already exists');
       assert.ok(doc.versions[current] && isNewer(env.VERSION, current), 'Refusing to move next backwards or publish before approval');
       return artifact;
     }
-    if (current === env.VERSION) {
-      assert.equal(doc.versions[current]?.dist?.integrity, artifact.integrity, 'Registry integrity differs');
-      return artifact;
+    const published = doc.versions[env.VERSION];
+    if (published) assert.equal(published.dist?.integrity, artifact.integrity, 'Registry integrity differs');
+    if (published && current === env.VERSION) return artifact;
+    if (current && current !== env.VERSION) {
+      assert.ok(isNewer(env.VERSION, current), 'The next tag has already moved to another release');
     }
-    assert.ok(attempt < 12, 'npm publication unconfirmed. Check the registry before any retry.');
-    await delay(5000);
   }
+  throw new Error('npm publication unconfirmed. Re-run only the verify job while the artifact is available.');
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

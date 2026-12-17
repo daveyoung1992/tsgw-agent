@@ -28,9 +28,6 @@ jobs:
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
       github.ref == 'refs/heads/tsgw' &&
       (github.event_name == 'workflow_dispatch' || vars.PI_WEB_NPM_AUTO_NEXT == 'true' ||
-       (github.event_name == 'push' && github.repository_id == '1498652897' &&
-        github.event.before == 'fe4bcc7cecddf35fa8195065224aa2c3a023bd6e' && !github.event.forced &&
-        github.run_attempt == '1' && github.event.head_commit.message == 'ci(npm): verify trusted publishing for the scoped preview [npm-oidc]') ||
        (github.event_name == 'push' && contains(github.event.head_commit.message, '[npm-check]')))
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -94,14 +91,15 @@ jobs:
 
   release:
     needs: build
+    # Re-running a workflow changes the version. Never issue a second write from the same run.
+    outputs:
+      publish_attempted: ${{ steps.publish.outputs.attempted }}
     if: >-
+      github.run_attempt == '1' &&
       github.repository == 'daveyoung1992/tsgw-agent' && github.ref == 'refs/heads/tsgw' &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
       ((github.event_name == 'push' && vars.PI_WEB_NPM_AUTO_NEXT == 'true' &&
         !contains(github.event.head_commit.message, '[npm-check]')) ||
-       (github.event_name == 'push' && github.repository_id == '1498652897' &&
-        github.event.before == 'fe4bcc7cecddf35fa8195065224aa2c3a023bd6e' && !github.event.forced &&
-        github.run_attempt == '1' && github.event.head_commit.message == 'ci(npm): verify trusted publishing for the scoped preview [npm-oidc]') ||
        (github.event_name == 'workflow_dispatch' && (inputs.mode == 'stage' || inputs.mode == 'publish')))
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -154,7 +152,8 @@ jobs:
           test "$(npm whoami --registry=https://registry.npmjs.org/)" = youngwawapro
           npm stage publish "$TARBALL" --ignore-scripts --access public --tag next --registry=https://registry.npmjs.org/ --provenance
           echo 'Approve this staged package on npmjs.com with 2FA. Remove and revoke NPM_STAGE_TOKEN.' >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish next using the configured GitHub OIDC identity
+      - id: publish
+        name: Publish next using the configured GitHub OIDC identity
         if: env.MODE == 'publish'
         env:
           TARBALL: ${{ steps.guard.outputs.tarball }}
@@ -167,7 +166,31 @@ jobs:
           export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/oidc-only.npmrc"
           umask 077
           : > "$NPM_CONFIG_USERCONFIG"
+          # The registry can accept the upload even when the CLI loses its response.
+          echo 'attempted=true' >> "$GITHUB_OUTPUT"
           npm publish "$TARBALL" --ignore-scripts --access public --tag next --registry=https://registry.npmjs.org/ --provenance
-      - name: Read back the published integrity without republishing
-        if: env.MODE == 'publish'
+
+  verify:
+    needs: [build, release]
+    if: ${{ !cancelled() && needs.release.outputs.publish_attempted == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      EXPECTED_DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pi-web-next-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/pkg
+      - name: Verify the original archive against the public npm registry
         run: node tsgw/release/pi-web-guard.mjs verify

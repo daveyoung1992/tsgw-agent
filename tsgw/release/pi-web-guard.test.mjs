@@ -139,6 +139,85 @@ test('both Next manifests, repository root and loader paths must describe the sa
   }
 });
 
+test('only the initial attempt can publish and lost publish responses still allow read-only verification', () => {
+  const { jobs: { release, verify } } = load(read('../../.github/workflows/pi-web-npm.yml'));
+  assert.match(release.if, /github\.run_attempt == '1' &&/);
+  assert.equal(release.outputs.publish_attempted, '${{ steps.publish.outputs.attempted }}');
+  const publish = release.steps.find(step => step.id === 'publish');
+  assert.equal(publish.if, "env.MODE == 'publish'");
+  assert.ok(publish.run.includes(`echo 'attempted=true' >> "$GITHUB_OUTPUT"`));
+  assert.ok(publish.run.indexOf('attempted=true') < publish.run.indexOf('npm publish'));
+  assert.match(publish.run, /npm publish .* --tag next /);
+  assert.doesNotMatch(publish.run, /npm stage publish|secrets\./);
+  assert.ok(!release.steps.some(step => step.run?.includes('pi-web-guard.mjs verify')));
+  assert.deepEqual(verify.needs, ['build', 'release']);
+  assert.equal(verify.if, "${{ !cancelled() && needs.release.outputs.publish_attempted == 'true' }}");
+  assert.deepEqual(verify.permissions, { contents: 'read' });
+  assert.equal(verify.environment, undefined);
+  assert.equal(verify.env.VERSION, release.env.VERSION);
+  assert.equal(verify.env.EXPECTED_DIGEST, release.env.EXPECTED_DIGEST);
+  const download = job => job.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
+  assert.deepEqual(download(verify), download(release));
+  assert.deepEqual(verify.steps.filter(step => step.run).map(step => step.run), ['node tsgw/release/pi-web-guard.mjs verify']);
+  assert.doesNotMatch(JSON.stringify(verify), /secrets\.|id-token|_TOKEN|npm publish/);
+});
+
+test('read-only retries cover a 372 second processing delay, including a rerun of just verify', async t => {
+  const env = { ...sample(t), GITHUB_RUN_ATTEMPT: '2' };
+  const original = await guard('check', { ...env, GITHUB_RUN_ATTEMPT: '1' }, noNetwork);
+  const old = '0.1.0-dev.1.1.g1234567890ab';
+  let elapsed = 0;
+  const fetchRegistry = async (url, options) => {
+    assert.equal(options.method, 'GET');
+    const tag = elapsed < 372_000 ? old : version;
+    const versions = { [old]: {} };
+    if (elapsed >= 360_000) versions[version] = { dist: { integrity: original.integrity } };
+    return registry(200, { name: pkg, maintainers: [{ name: 'youngwawapro' }], 'dist-tags': { next: tag }, versions })(url);
+  };
+  const result = await guard('verify', env, fetchRegistry, async ms => { elapsed += ms; });
+  assert.equal(elapsed, 390_000);
+  assert.equal(result.digest, original.digest);
+  const changed = { ...env, VERSION: version.replace('.2.1.g', '.2.2.g') };
+  for (const mode of ['stage', 'publish', 'verify']) {
+    await assert.rejects(guard(mode, changed, noNetwork), { code: 'ERR_ASSERTION' });
+  }
+  await assert.rejects(guard('verify', { ...env, EXPECTED_DIGEST: 'f'.repeat(64) }, noNetwork), { code: 'ERR_ASSERTION' });
+});
+
+test('verify tolerates transient reads but never ignores an integrity mismatch or a newer channel', async t => {
+  const env = sample(t);
+  const { integrity } = await guard('check', env, noNetwork);
+  const doc = (next, versions) => ({ name: pkg, maintainers: [{ name: 'youngwawapro' }], 'dist-tags': { next }, versions });
+  const retry = [new TypeError('fetch failed'), new DOMException('timeout', 'TimeoutError'), 404, 429, 503];
+  let waits = 0;
+  await guard('verify', env, async url => {
+    const event = retry.shift();
+    if (event instanceof Error) throw event;
+    if (event) return registry(event)(url);
+    if (waits === 5) return registry(200, doc(version, {}))(url);
+    if (waits === 6) return registry(200, { ...doc(version, {}), 'dist-tags': undefined })(url);
+    return registry(200, doc(version, { [version]: { dist: { integrity } } }))(url);
+  }, async () => { waits++; });
+  assert.equal(waits, 7);
+  const mustNotWait = () => assert.fail('unsafe or unnecessary retry');
+  const wrong = doc('0.1.0-dev.1.1.g1234567890ab', { [version]: { dist: { integrity: 'wrong' } } });
+  await assert.rejects(guard('verify', env, registry(200, wrong), mustNotWait), /integrity differs/);
+  await assert.rejects(guard('verify', env, registry(200, doc('0.1.0-dev.8.1.g1234567890ab', {})), mustNotWait), /already moved/);
+  await assert.rejects(guard('verify', env, registry(403), mustNotWait), /Cannot verify/);
+  await assert.rejects(guard('publish', env, registry(503), mustNotWait), /Cannot verify/);
+});
+
+test('verification timeout stays bounded and never changes the package', async t => {
+  let polls = 0, waited = 0;
+  await assert.rejects(guard('verify', sample(t), async (url, opts) => {
+    assert.equal(opts.method, 'GET');
+    polls++;
+    return registry(404)(url);
+  }, async ms => { waited += ms; }), /unconfirmed.*only the verify job/);
+  assert.equal(polls, 41);
+  assert.equal(waited, 20 * 60 * 1000);
+});
+
 test('trusted publishing needs a prior approved preview and validates registry integrity', async (t) => {
   const env = sample(t);
   const { integrity } = await guard('check', env, noNetwork);

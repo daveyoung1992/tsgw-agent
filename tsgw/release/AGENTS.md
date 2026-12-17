@@ -29,7 +29,7 @@
 | `lib/pi-web-options.test.mjs`：helper require | 测试跟随新路径，保留命令名断言 |
 | `.github/workflows/tsgw-npm.yml` 的发布测试、版本、构建、打包及冒烟步骤 | `Release helper tests` 显式运行 `tsgw/release/*.test.mjs`。两通道共用构建，打包前清理 `.next` 中的 source map |
 | `.github/workflows/tsgw-npm.yml`：`publish.outputs.published` 和 `mirror` job | 仅成功执行发布才启动镜像验收。独立 job 使用只读仓库权限，等待传播期间释放 npm 发布并发组 |
-| `.github/workflows/pi-web-npm.yml` | 独立作用域的预览构建和一次性暂存。仓库所有者在 `tsgw` 推送的末次提交可用 `[npm-check]` 单独触发构建验收，即使自动预览开启也跳过整个发布任务。应用补丁后检查清单和锁文件。不得向构建、测试和打包步骤提供发布凭据。先检查压缩包，再安装测试。审批后的日常发布使用可信发布者。 |
+| `.github/workflows/pi-web-npm.yml` | 独立作用域的预览构建和一次性暂存。仓库所有者在 `tsgw` 推送的末次提交可用 `[npm-check]` 单独触发构建验收，即使自动预览开启也跳过整个发布任务。应用补丁后检查清单和锁文件。不得向构建、测试和打包步骤提供发布凭据。先检查压缩包，再安装测试。审批后的日常发布使用可信发布者。仅首次尝试允许发布。独立 `verify` 任务重读同一制品与 npm 元数据，不使用发布环境或写权限。超时先查是否已被接收，不能直接重发。 |
 | `.github/workflows/pi-web-npm-check.yml` | 独立的 fork 认证检查。仅仓库所有者在 `tsgw` 手动触发或更新此文件时运行。无检出、制品或发布权限请求，只向 npm 官方身份接口发送 GET，不打印身份、凭据和响应。 |
 | `.github/workflows/tsgw-npm-bootstrap.yml`：版本公式注释 | 仅修正文档性源码路径，初始化与认证行为不变 |
 | `package.json` 的 `files` 和 `scripts.test` | 包内保留原始运行时文件与发布文档，排除 `.next` 下的 source map、构建 trace、诊断、类型和 `.nft.json` 文件追踪清单。`npm test` 通过 `tsgw/**/*.test.mjs` 发现所有模块测试 |
