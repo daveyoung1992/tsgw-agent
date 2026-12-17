@@ -28,6 +28,9 @@ jobs:
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
       github.ref == 'refs/heads/tsgw' &&
       (github.event_name == 'workflow_dispatch' || vars.PI_WEB_NPM_AUTO_NEXT == 'true' ||
+       (github.event_name == 'push' && github.repository_id == '1498652897' &&
+        github.event.before == 'fe4bcc7cecddf35fa8195065224aa2c3a023bd6e' && !github.event.forced &&
+        github.run_attempt == '1' && github.event.head_commit.message == 'ci(npm): verify trusted publishing for the scoped preview [npm-oidc]') ||
        (github.event_name == 'push' && contains(github.event.head_commit.message, '[npm-check]')))
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -96,6 +99,9 @@ jobs:
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
       ((github.event_name == 'push' && vars.PI_WEB_NPM_AUTO_NEXT == 'true' &&
         !contains(github.event.head_commit.message, '[npm-check]')) ||
+       (github.event_name == 'push' && github.repository_id == '1498652897' &&
+        github.event.before == 'fe4bcc7cecddf35fa8195065224aa2c3a023bd6e' && !github.event.forced &&
+        github.run_attempt == '1' && github.event.head_commit.message == 'ci(npm): verify trusted publishing for the scoped preview [npm-oidc]') ||
        (github.event_name == 'workflow_dispatch' && (inputs.mode == 'stage' || inputs.mode == 'publish')))
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -155,6 +161,12 @@ jobs:
         run: |
           set -euo pipefail
           test ! -f .npmrc
+          test -z "${NODE_AUTH_TOKEN:-}${NPM_TOKEN:-}${NPM_STAGE_TOKEN:-}"
+          test -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}"
+          test -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}"
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/oidc-only.npmrc"
+          umask 077
+          : > "$NPM_CONFIG_USERCONFIG"
           npm publish "$TARBALL" --ignore-scripts --access public --tag next --registry=https://registry.npmjs.org/ --provenance
       - name: Read back the published integrity without republishing
         if: env.MODE == 'publish'
