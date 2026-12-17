@@ -1,0 +1,61 @@
+name: Check npm staging access
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [tsgw]
+    paths: [.github/workflows/pi-web-npm-check.yml]
+
+permissions: {}
+
+jobs:
+  identity:
+    if: >-
+      github.repository_id == '1498652897' && github.ref == 'refs/heads/tsgw' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    environment: npm
+    timeout-minutes: 2
+    steps:
+      - name: Check credential presence
+        env:
+          HAS_CREDENTIAL: ${{ secrets.NPM_STAGE_TOKEN != '' }}
+        run: |
+          if [ "$HAS_CREDENTIAL" != true ]; then
+            echo '::error::NPM_STAGE_TOKEN is unavailable in the npm environment'
+            exit 1
+          fi
+      - name: Check npm identity without disclosing the account
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { get } from 'node:https';
+          import { once } from 'node:events';
+          const token = process.env.NODE_AUTH_TOKEN;
+          if (!token || /\s/.test(token)) {
+            console.error('Invalid credential format');
+            process.exit(1);
+          }
+          try {
+            const request = get('https://registry.npmjs.org/-/whoami', {
+              headers: { authorization: 'Bearer ' + token },
+              signal: AbortSignal.timeout(15000),
+            });
+            const [response] = await once(request, 'response');
+            if (response.statusCode !== 200) {
+              console.error('npm identity check returned HTTP ' + response.statusCode);
+              response.resume();
+              process.exitCode = 1;
+            } else {
+              let body = '';
+              for await (const chunk of response) body += chunk;
+              const user = JSON.parse(body).username;
+              if (typeof user !== 'string' || !user.trim()) throw new Error();
+              console.log('Authenticated. This check does not verify package write access.');
+            }
+          } catch {
+            console.error('npm identity check failed without a valid response');
+            process.exitCode = 1;
+          }
+          NODE

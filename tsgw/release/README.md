@@ -2,6 +2,10 @@
 
 `tsgw-agent` 由 `.github/workflows/tsgw-npm.yml` 发布。包名、CLI、仓库身份和源版本持久化在 manifest 与 lock 中；CI 只为产物赋版本号。上游发布说明见 [docs/release.md](../../docs/release.md)，fork 使用本指南。
 
+## 独立 fork 的凭据检查
+
+在 `tsgw` 分支的 Actions 页面运行 `Check npm staging access`。工作流只在指定 fork 上接受仓库所有者触发，凭据来自 `npm` 环境的 `NPM_STAGE_TOKEN`。成功表示官方注册表识别该凭据。作用域写权限、暂存、人工批准和 OIDC 需分别验证。验证完成或首次暂存完成后，按照实际用途撤销不再使用的临时凭据。
+
 ## 通道与版本
 
 | 推送对象 | 产物版本 | npm 标签 |

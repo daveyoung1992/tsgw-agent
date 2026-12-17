@@ -27,6 +27,7 @@ CAT 归档和补传属于 `../cat-monitoring/`；登录与 Playwright 登录辅�
 | `lib/pi-web-options.test.mjs`：helper require | 测试跟随新路径，保留命令名断言 |
 | `.github/workflows/tsgw-npm.yml`：`Release helper tests`、版本/打包/冒烟、CAT 归档/补传步骤 | 调用新路径；测试步骤逐模块要求 `tsgw/release/*.test.mjs` 与 `tsgw/cat-monitoring/*.test.mjs` 非空，然后显式运行两者 |
 | `.github/workflows/tsgw-npm.yml`：`publish.outputs.published` 和 `mirror` job | 仅成功执行发布才启动镜像验收。独立 job 使用只读仓库权限，等待传播期间释放 npm 发布并发组 |
+| `.github/workflows/pi-web-npm-check.yml` | 独立的 fork 认证检查。仅仓库所有者在 `tsgw` 手动触发或更新此文件时运行。无检出、制品或发布权限请求，只向 npm 官方身份接口发送 GET，不打印身份、凭据和响应。 |
 | `.github/workflows/tsgw-npm-bootstrap.yml`：版本公式注释 | 仅修正文档性源码路径，初始化与认证行为不变 |
 | `package.json`：`files`、`scripts.test` | 原始运行时文件与模块正式文档必须入包；`npm test` 的 `tsgw/**/*.test.mjs` 包含 release 在内的全部模块，CI 同时显式定向 release 与 CAT |
 | `tsgw/AGENTS.md`：公共入口、文档与测试发现约定 | 常规测试覆盖全部模块，CI 对 release 与 CAT 另保留显式非空测试入口 |
