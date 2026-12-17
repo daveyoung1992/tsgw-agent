@@ -388,6 +388,7 @@ export async function setRpcSessionTools(
     return { session: started.session, sessionId: started.realSessionId, recreated: false };
   }
 
+  if (existing.hasGoalDraft?.()) throw refusal("Recall the stopped Goal draft before changing tools", 409);
   if (existing.isRunning()) throw refusal("Cannot change tools while the session is running", 409);
   if (readSubagentSessionResources(existing.inner.sessionManager.getEntries())) {
     throw refusal("Subagent tool selection is fixed by its profile", 409);
@@ -1117,6 +1118,7 @@ export async function startRpcSession(
         parentSessionId: tracingParent.parentSessionId, agentName: tracingParent.profile,
       } } : {}),
       webPlugins,
+      ...(!chatOnly && !subagentResources && !isSideChat ? { goalControlBus: eventBus } : {}),
       rememberWebCards: !chatOnly && !subagentResources && !isSideChat,
       exactSystemPrompt,
       chatOnly,

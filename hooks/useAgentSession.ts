@@ -309,7 +309,7 @@ type UnconfirmedSend = {
   command: boolean;
 };
 /** `clear_queue` and `abort`: queued texts, plus the images of prompts parked behind a compaction. */
-type RecalledPrompts = { steering?: string[]; followUp?: string[]; images?: Array<{ data: string; mimeType: string }> };
+type RecalledPrompts = { steering?: string[]; followUp?: string[]; images?: Array<{ data: string; mimeType: string }>; goalReceipt?: string };
 
 type SlashCommandsResponse = {
   commands?: SlashCommandInfo[];
@@ -2031,11 +2031,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
 
   /** Recall's and Stop's queued texts, and the images of prompts parked behind a compaction, back in the composer. */
-  const restoreRecalledPrompts = useCallback((recalled: RecalledPrompts | null | undefined) => {
+  const returnedGoal = useRef<string | undefined>(undefined);
+  const restoreRecalledPrompts = useCallback((recalled: RecalledPrompts | null | undefined, sid: string) => {
     const text = [...(recalled?.steering ?? []), ...(recalled?.followUp ?? [])].join("\n\n");
+    if (recalled?.goalReceipt) {
+      if (returnedGoal.current !== recalled.goalReceipt) {
+        restoreSubmission(text, recalled.images, sid);
+        returnedGoal.current = recalled.goalReceipt;
+      }
+      void sendAgentCommand(sid, { type: "goal_draft_ack", receipt: recalled.goalReceipt }).catch(() => {
+        addNotice({ type: "error", message: "Draft restored. Use Recall again to acknowledge the return." });
+      });
+      return;
+    }
     if (recalled?.images?.length) restoreSubmission(text, recalled.images, composerDraftKey);
     else if (text) opts.chatInputRef?.current?.prependText(text);
-  }, [composerDraftKey, opts.chatInputRef, restoreSubmission]);
+  }, [addNotice, composerDraftKey, opts.chatInputRef, restoreSubmission]);
 
   const handleAbort = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -2055,7 +2066,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const recalled = await sendAgentCommand<RecalledPrompts | null>(sid, { type: "abort" });
       // The server's queue_update only reaches us while SSE is connected; clear locally too.
       if (recalled) setQueuedMessages({ steering: [], followUp: [] });
-      restoreRecalledPrompts(recalled);
+      restoreRecalledPrompts(recalled, sid);
     } catch (e) {
       console.error("Failed to abort:", e);
     }
@@ -2435,7 +2446,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // clearQueue also emits an empty queue_update, but that only reaches us
       // while SSE is connected — clear locally so idle recalls update the UI.
       setQueuedMessages({ steering: [], followUp: [] });
-      restoreRecalledPrompts(result);
+      restoreRecalledPrompts(result, sid);
     } catch (e) {
       console.error("Failed to recall queued messages:", e);
       addNotice({ type: "error", message: "Failed to recall queued messages" });

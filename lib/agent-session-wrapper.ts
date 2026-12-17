@@ -7,6 +7,7 @@ import { existsSync, readFileSync, statSync } from "fs";
 import { dirname } from "path";
 import { isDeepStrictEqual } from "util";
 import { AgentTracer } from "../tsgw/agent-tracing";
+import { attachGoalControl, goalDrafts } from "../tsgw/goal-control";
 import { reportCatAgentEvent } from "../tsgw/cat-monitoring";
 import { createWakeupObserver, peekWakeupRuntime } from "../tsgw/wakeups/server";
 import { validateAgentImages } from "./image-attachments";
@@ -121,6 +122,7 @@ type AgentSessionWrapperOptions = {
    * (a subagent the controller registers), the session has no cards and claims go unheard.
    */
   webPlugins?: WebPluginHost;
+  goalControlBus?: Parameters<typeof attachGoalControl>[0];
   /** A normal session: its cards are what its folder's sessions read without a runtime draw with. */
   rememberWebCards?: boolean;
   exactSystemPrompt?: () => string;
@@ -414,6 +416,8 @@ export class AgentSessionWrapper {
   // shows each once); null on a subagent's or side chat's wrapper.
   private readonly startupNotices: ExtensionUiRequest[] | null;
   private readonly agentTracer: AgentTracer;
+  private readonly goalControl?: ReturnType<typeof attachGoalControl>;
+  private readonly drafts?: ReturnType<typeof goalDrafts>;
   /** A `!` command waiting on its `user_bash` handlers, before pi counts it as running. */
   private userBashPending = false;
   // The armed idle timer is the forced cleanup Stop scheduled.
@@ -442,6 +446,25 @@ export class AgentSessionWrapper {
     options: AgentSessionWrapperOptions = {},
   ) {
     this.agentTracer = new AgentTracer(inner, options.agentTracing);
+    if (options.goalControlBus) {
+      this.drafts = goalDrafts(inner);
+      this.goalControl = attachGoalControl(options.goalControlBus, inner, {
+        enter: this.drafts?.enter,
+        stopAndRecall: async () => {
+          if (!this.drafts?.active) return;
+          this.drafts.hold(this.recallParkedPrompts());
+          this.emitQueueUpdate();
+          // Do not reenter extension_stop or wait for settlement in an extension hook.
+          this.ui.stopExtensionUi(new DOMException("Goal cancelled", "AbortError"));
+          this.mcpPromptWait?.controller.abort();
+          peekWakeupRuntime()?.stopSession(this.sessionId);
+          await inner.abort();
+        },
+        activeInput: () => !!this.drafts?.pending || this.arrivingPromptCount > 0 || this.mcpPromptWait !== null
+          || this.parkedDuringCompaction.length > 0 || inner.pendingMessageCount > 0,
+        hasChildren: () => hasUnsettledSubagentRun(this.sessionId),
+      });
+    }
     this.exactSystemPrompt = options.exactSystemPrompt;
     this.chatOnly = options.chatOnly ?? false;
     this.ui = new ExtensionUiHost({
@@ -900,6 +923,8 @@ export class AgentSessionWrapper {
 
   /** pi's own queue plus the prompts parked during compaction, as the TUI's `getAllQueuedMessages()`. */
   private mergedQueuedMessages(): { steering: string[]; followUp: string[] } {
+    const held = this.drafts?.rows();
+    if (held) return held;
     const parked = this.parkedQueueMessages(this.parkedDuringCompaction);
     return {
       steering: [...this.inner.getSteeringMessages(), ...parked.steering],
@@ -959,12 +984,14 @@ export class AgentSessionWrapper {
       releaseAdmission();
       return;
     }
+    this.goalControl?.setPreparing(true);
     this.parkedDuringCompaction.splice(index, 1);
     this.emitQueueUpdate();
     let released = false;
     const release = () => {
       if (released) return;
       released = true;
+      this.goalControl?.setPreparing(false);
       releaseAdmission();
     };
     let disposition: "handled" | "queued" | "started" | undefined;
@@ -1101,6 +1128,7 @@ export class AgentSessionWrapper {
           commandContextActions: this.createExtensionCommandContextActions(),
           shutdownHandler: () => {
             this.extensionShutdownRequested = true;
+            this.goalControl?.close();
             this.checkExtensionShutdown();
           },
           onError: (error) => this.emitPiWeb({
@@ -1278,6 +1306,7 @@ export class AgentSessionWrapper {
   }
 
   private emit(event: AgentEvent): void {
+    if (event.type === "queue_update" && this.drafts?.pending) event = { ...event, ...this.mergedQueuedMessages() };
     this.agentTracer.withScope(() => reportCatAgentEvent(event, this.sessionId), event);
     // A session_start handler that throws as the session starts is one of its startup issues, as
     // pi's TUI shows it then: every stream the page opens hears it, not only one open at that moment.
@@ -1388,6 +1417,11 @@ export class AgentSessionWrapper {
       this.idleDeadlineAt = null;
       // A subagent run that waits for a slot (or its MCP servers) holds this SDK session and will
       // prompt it: disposing it now would leave that run on a dead session that records nothing (#1590).
+      if (this.hasGoalDraft() && !this.isRunning()) {
+        this.forceShutdownOnIdle = false;
+        this.resetIdleTimer();
+        return;
+      }
       if (!this.forceShutdownOnIdle && (this.isRunning() || getLiveSubagentStatus(this.sessionId) !== undefined || hasActiveSessionLivenessProvider({
         sessionId: this.sessionId,
         sessionFile: this.sessionFile || undefined,
@@ -1472,6 +1506,10 @@ export class AgentSessionWrapper {
     }
   }
 
+  hasGoalDraft(): boolean {
+    return this.drafts?.pending === true;
+  }
+
   private isSessionRunningForReplacement(): boolean {
     return this.shellRunning
       || this.inner.isStreaming
@@ -1502,6 +1540,9 @@ export class AgentSessionWrapper {
     const allowedDuringReplacement = rule.readOnly === true;
     if (this.sessionReplacement && !allowedDuringReplacement) {
       throw refusal("Session is being copied to a new session", 409);
+    }
+    if (this.hasGoalDraft() && (rule.copiesSession || type === "reload" || type === "fork_branch")) {
+      throw refusal("Recall the stopped Goal draft before switching sessions.", 409);
     }
     if (rule.copiesSession && this.activeMutatingCommands > 0) {
       throw refusal(`Cannot ${type} while another session command is running`, 409);
@@ -1545,11 +1586,15 @@ export class AgentSessionWrapper {
       // Every command's promise is awaited here, never returned: the `finally` below
       // releases what the command holds (its arrival, the session-command count),
       // and a returned promise would run it before the command ends.
+      if (this.drafts?.pending && (type === "prompt" || type === "steer" || type === "follow_up")) {
+        throw refusal("Recall the stopped Goal draft before sending another message.", 409);
+      }
       switch (type) {
       case "prompt":
         return await this.runPrompt(command, promptCounted);
 
       case "abort": {
+        this.goalControl?.stop();
         this.forceShutdownOnIdle = true;
         // Arm the forced cleanup now: the reset above ran before this flag,
         // and the final reset only runs once the SDK run has unwound.
@@ -1568,10 +1613,13 @@ export class AgentSessionWrapper {
         // next prompt. Prompts parked behind a compaction come back too: Stop ends the
         // compaction, whose end would send them.
         peekWakeupRuntime()?.stopSession(this.sessionId);
-        const cleared = this.inner.clearQueue();
-        const recalled = this.recallParkedPrompts();
+        const controlled = this.drafts?.active || this.drafts?.pending;
+        const goalDraft = controlled ? this.drafts!.hold(this.recallParkedPrompts()) : undefined;
+        const cleared = controlled ? { steering: [], followUp: [] } : this.inner.clearQueue();
+        const recalled: RecalledPrompts = controlled ? { steering: [], followUp: [] } : this.recallParkedPrompts();
         try {
           await this.withFinalIdleReset(() => this.inner.abort());
+          if (goalDraft) return goalDraft;
           const steering = [...cleared.steering, ...recalled.steering];
           const followUp = [...cleared.followUp, ...recalled.followUp];
           if (!steering.length && !followUp.length) return null;
@@ -1683,7 +1731,19 @@ export class AgentSessionWrapper {
         return null;
       }
 
+      case "goal_draft_ack": {
+        if (this.drafts?.pending) {
+          this.drafts.ack(command.receipt);
+          this.emitQueueUpdate();
+        }
+        return null;
+      }
+
       case "clear_queue": {
+        if (this.drafts?.active || this.drafts?.pending) {
+          const held = this.drafts.hold(this.recallParkedPrompts());
+          if (held) { this.emitQueueUpdate(); return held; }
+        }
         // Full clear only: pi has no single-item dequeue, and clear+requeue
         // races against the agent loop pulling messages mid-flight. Prompts
         // parked during compaction come back too, as the TUI's clearAllQueues().
@@ -1779,6 +1839,7 @@ export class AgentSessionWrapper {
         return await this.runReload();
 
       case "abort_compaction": {
+        this.goalControl?.stop();
         this.inner.abortCompaction();
         return null;
       }
@@ -1812,6 +1873,7 @@ export class AgentSessionWrapper {
         return await this.runBash(command);
 
       case "abort_bash": {
+        this.goalControl?.stop();
         this.forceShutdownOnIdle = true;
         this.forceShutdownCoversShell = true;
         this.resetIdleTimer();
@@ -1893,6 +1955,7 @@ export class AgentSessionWrapper {
         acceptPreflight = () => {
           preflightAccepted = true;
           if (preflightSettled) return;
+          this.goalControl?.setPreparing(false);
           preflightSettled = true;
           resolve();
         };
@@ -1912,6 +1975,7 @@ export class AgentSessionWrapper {
       };
 
       this.pendingPromptCount += 1;
+      this.goalControl?.setPreparing(true);
       promptCounted();
       // A prompt that may start a run first connects the session's MCP servers and
       // waits for the ones still connecting. The SDK runs before_agent_start before a
@@ -1973,6 +2037,9 @@ export class AgentSessionWrapper {
       let prompt: Promise<void>;
       try {
         const command = this.extensionCommandForPrompt(promptMessage);
+        // The SDK acknowledges an extension command only after its handler returns.
+        // At dispatch it already belongs to the handler, not the external input queue.
+        if (command) this.goalControl?.setPreparing(false);
         prompt = command
           ? commandPromptScope.run({ wrapper: this, command, release: releasePrompt }, runPrompt)
           : runPrompt();
@@ -2031,6 +2098,7 @@ export class AgentSessionWrapper {
       await preflight;
       return parked ? { queued: true } : null;
     } finally {
+      this.goalControl?.setPreparing(false);
       releaseAdmission();
     }
   }
@@ -2215,8 +2283,9 @@ export class AgentSessionWrapper {
     this.ui.extensionStatuses.clear();
     this.ui.resetExtensionWidgetsForReload();
     this.ui.resetExtensionFrames();
+    this.goalControl?.beforeReload();
     this.syncProjectTrust();
-    await this.inner.reload();
+    await this.inner.reload(this.goalControl && { beforeSessionStart: this.goalControl.beforeSessionStart });
     this.reportReloadIssues();
     // pi rebuilds from the tools active before, then extensions adjust them as they start
     // again; carry that result so a tool one switched off during reload stays off.
@@ -2303,6 +2372,7 @@ export class AgentSessionWrapper {
   destroy(): void {
     if (!this._alive) return;
     this._alive = false;
+    this.goalControl?.close();
     this.closingAt ??= Date.now();
     this.disposeMcpHost();
     // Tell attached SSE listeners to drop this instance so the browser
@@ -2371,6 +2441,7 @@ export class AgentSessionWrapper {
     // Closing starts before the first await, so a request that arrives while
     // extensions shut down starts a fresh wrapper instead of prompting this one.
     this.closing = true;
+    this.goalControl?.close();
     this.closingAt ??= Date.now();
 
     this.shutdownPromise = (async () => {
@@ -2476,9 +2547,11 @@ export class AgentSessionWrapper {
         this.ui.extensionStatuses.clear();
         this.ui.resetExtensionWidgetsForReload();
         this.ui.resetExtensionFrames();
+        this.goalControl?.beforeReload();
         this.syncProjectTrust();
         await this.inner.reload({
           beforeSessionStart: () => {
+            this.goalControl?.beforeSessionStart();
             this.inner.extensionRunner.setUIContext?.(this.ui.createExtensionUiContext(), EXTENSION_MODE);
           },
         });
