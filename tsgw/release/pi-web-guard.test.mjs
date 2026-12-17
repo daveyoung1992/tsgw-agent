@@ -70,6 +70,10 @@ test('scoped release inspects the archive before smoke and uses only its reviewe
     assert.ok(raw.indexOf(start) > pos, start);
     pos = raw.indexOf(start);
   }
+  const mark = "contains(github.event.head_commit.message, '[npm-check]')";
+  assert.ok(wf.jobs.build.if.includes(mark));
+  assert.ok(wf.jobs.release.if.includes('!' + mark));
+  assert.ok(wf.jobs.build.if.includes('github.actor == github.repository_owner'));
   assert.equal(wf.jobs.release.environment, 'npm');
   assert.equal(wf.jobs.release.permissions['id-token'], 'write');
   assert.equal(wf.jobs.release.env.EXPECTED_DIGEST, '${{ needs.build.outputs.digest }}');
