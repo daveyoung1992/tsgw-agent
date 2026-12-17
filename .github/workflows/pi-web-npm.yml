@@ -28,7 +28,10 @@ jobs:
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
       github.ref == 'refs/heads/tsgw' &&
       (github.event_name == 'workflow_dispatch' || vars.PI_WEB_NPM_AUTO_NEXT == 'true' ||
-       (github.event_name == 'push' && contains(github.event.head_commit.message, '[npm-check]')))
+       (github.event_name == 'push' && contains(github.event.head_commit.message, '[npm-check]')) ||
+       (github.event_name == 'push' && github.repository_id == '1498652897' &&
+        github.event.before == '4a63139646a8befe44ab764014ffbeb86a94ac64' &&
+        github.run_attempt == '1' && startsWith(github.event.head_commit.message, 'ci(npm): stage the first scoped preview [npm-bootstrap]')))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
@@ -95,7 +98,11 @@ jobs:
       github.repository == 'daveyoung1992/tsgw-agent' && github.ref == 'refs/heads/tsgw' &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
       ((github.event_name == 'push' && vars.PI_WEB_NPM_AUTO_NEXT == 'true' &&
-        !contains(github.event.head_commit.message, '[npm-check]')) ||
+        !contains(github.event.head_commit.message, '[npm-check]') &&
+        !contains(github.event.head_commit.message, '[npm-bootstrap]')) ||
+       (github.event_name == 'push' && github.repository_id == '1498652897' &&
+        github.event.before == '4a63139646a8befe44ab764014ffbeb86a94ac64' &&
+        github.run_attempt == '1' && startsWith(github.event.head_commit.message, 'ci(npm): stage the first scoped preview [npm-bootstrap]')) ||
        (github.event_name == 'workflow_dispatch' && (inputs.mode == 'stage' || inputs.mode == 'publish')))
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -106,12 +113,13 @@ jobs:
     env:
       VERSION: ${{ needs.build.outputs.version }}
       EXPECTED_DIGEST: ${{ needs.build.outputs.digest }}
-      MODE: ${{ github.event_name == 'push' && 'publish' || inputs.mode }}
+      MODE: ${{ github.event_name == 'push' && (contains(github.event.head_commit.message, '[npm-bootstrap]') && 'stage' || 'publish') || inputs.mode }}
       NPM_CONFIG_FETCH_RETRIES: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
@@ -133,7 +141,9 @@ jobs:
           node tsgw/release/pi-web-guard.mjs "$MODE"
           test "$(gh api --hostname github.com repos/daveyoung1992/tsgw-agent/commits/tsgw --jq .sha)" = "$GITHUB_SHA"
       - name: One-time staging with a temporary npm credential
-        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'stage'
+        if: >-
+          (github.event_name == 'workflow_dispatch' && inputs.mode == 'stage') ||
+          (github.event_name == 'push' && env.MODE == 'stage' && steps.guard.outcome == 'success')
         working-directory: ${{ runner.temp }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
