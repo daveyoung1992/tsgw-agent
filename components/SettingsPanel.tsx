@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { setSelectionAbove, setSelectionCopy, useSelectionActions } from "@/tsgw/selection-actions";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useTheme } from "@/hooks/useTheme";
@@ -75,6 +76,7 @@ const QUEUE_MODES = [
 
 function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, onQuoteSelectionChange }: Pick<Props, "sessionId" | "onSessionReloaded" | "quoteSelectionEnabled" | "onQuoteSelectionChange">) {
   const { locale, setLocale, supportedLocales, t } = useI18n();
+  const { above, showCopy } = useSelectionActions();
   const { preference, setThemePreference } = useTheme();
   const { width: chatContentWidth, setWidth: setChatContentWidth, fontSize, setFontSize } = useChatAppearance();
   const enterSendMode = useEnterSendMode();
@@ -393,6 +395,16 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
               onChange={onQuoteSelectionChange}
             />
           </div>
+          {quoteSelectionEnabled && <>
+            <div className="settings-chat-option settings-chat-switch-option">
+              <span>{t("settings.selectionAbove")}</span>
+              <ConfigSwitch checked={above} label={t("settings.selectionAbove")} onChange={setSelectionAbove} />
+            </div>
+            <div className="settings-chat-option settings-chat-switch-option">
+              <span>{t("settings.selectionCopy")}</span>
+              <ConfigSwitch checked={showCopy} label={t("settings.selectionCopy")} onChange={setSelectionCopy} />
+            </div>
+          </>}
           <div className="settings-chat-option settings-chat-switch-option" role="radiogroup" aria-label={t("settings.enterSendMode")}>
             <span>{t("settings.enterSendMode")}</span>
             <div className="settings-send-mode-options">

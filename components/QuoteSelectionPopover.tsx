@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { buildQuotedSelection, isQuoteKey } from "@/lib/quoted-selection";
 import { useI18n } from "@/hooks/useI18n";
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
+import { SelectionCopy, selectionPosition, useSelectionActions } from "@/tsgw/selection-actions";
 import { errorMessage } from "@/lib/errors";
 
 interface Props {
@@ -24,9 +25,11 @@ export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat }: 
   const { t } = useI18n();
   const [quotedSelection, setQuotedSelection] = useState<{
     text: string;
-    top: number;
-    left: number;
+    original: string;
+    range: Range;
+    anchor: DOMRect;
   } | null>(null);
+  const { above, showCopy } = useSelectionActions();
   const [quoteInputOpen, setQuoteInputOpen] = useState(false);
   const [quoteSubmitting, setQuoteSubmitting] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
@@ -49,17 +52,13 @@ export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat }: 
         setQuotedSelection(null);
         return;
       }
-      const text = selection.toString().trim();
+      const original = selection.toString();
+      const text = original.trim();
       if (!text) {
         setQuotedSelection(null);
         return;
       }
-      const rect = range.getBoundingClientRect();
-      setQuotedSelection({
-        text,
-        top: Math.min(window.innerHeight - 44, rect.bottom + 8),
-        left: Math.max(64, Math.min(window.innerWidth - 64, rect.left + rect.width / 2)),
-      });
+      setQuotedSelection({ text, original, range: range.cloneRange(), anchor: range.getBoundingClientRect() });
     };
     document.addEventListener("pointerup", captureQuotedSelection);
     return () => document.removeEventListener("pointerup", captureQuotedSelection);
@@ -75,25 +74,36 @@ export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat }: 
     if (!popover || !quotedSelection) return;
     const viewport = window.visualViewport;
     const position = () => {
-      const rect = popover.getBoundingClientRect();
-      const top = viewport?.offsetTop ?? 0;
-      const left = viewport?.offsetLeft ?? 0;
-      popover.style.top = `${Math.max(top + 8, Math.min(quotedSelection.top, top + (viewport?.height ?? window.innerHeight) - rect.height - 8))}px`;
-      popover.style.left = `${Math.max(left + 8, Math.min(quotedSelection.left - rect.width / 2, left + (viewport?.width ?? window.innerWidth) - rect.width - 8))}px`;
+      const view = {
+        top: viewport?.offsetTop ?? 0, left: viewport?.offsetLeft ?? 0,
+        height: viewport?.height ?? window.innerHeight, width: viewport?.width ?? window.innerWidth,
+      };
+      const range = quotedSelection.range;
+      const anchor = range.collapsed || !range.commonAncestorContainer.isConnected
+        ? quotedSelection.anchor : range.getBoundingClientRect();
+      popover.style.maxWidth = Math.max(0, view.width - 16) + "px";
+      popover.style.maxHeight = Math.max(0, view.height - 16) + "px";
+      const pos = selectionPosition(anchor, popover.getBoundingClientRect(), view, above);
+      popover.style.top = pos.top + "px";
+      popover.style.left = pos.left + "px";
+      popover.classList.toggle("motion-open-up", pos.up);
+      popover.classList.toggle("motion-open-down", !pos.up);
     };
     position();
     const observer = new ResizeObserver(position);
     observer.observe(popover);
     window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
     viewport?.addEventListener("resize", position);
     viewport?.addEventListener("scroll", position);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
       viewport?.removeEventListener("resize", position);
       viewport?.removeEventListener("scroll", position);
     };
-  }, [quotedSelection, quoteInputOpen, quoteError]);
+  }, [quotedSelection, quoteInputOpen, quoteError, above, showCopy]);
 
   const quoteSelectionHere = useCallback(() => {
     if (!quotedSelection) return;
@@ -156,17 +166,17 @@ export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat }: 
     <div
       ref={quotePopoverRef}
       role={quoteInputOpen ? "dialog" : "toolbar"}
-      className="motion-open-down"
       aria-label={t(quoteInputOpen ? "chat.newQuoteChat" : "chat.selectionActions")}
       style={{
         position: "fixed",
-        top: quotedSelection.top,
-        left: quotedSelection.left,
+        top: 0,
+        left: 0,
         zIndex: 260,
         display: "flex",
         flexWrap: "wrap",
         gap: 3,
-        width: quoteInputOpen ? "min(420px, calc(100vw - 16px))" : undefined,
+        width: quoteInputOpen ? "min(420px, calc(100vw - 16px))" : "max-content",
+        boxSizing: "border-box",
         maxWidth: "calc(100vw - 16px)",
         maxHeight: "calc(var(--app-viewport-height, 100dvh) - 16px)",
         overflowY: "auto",
@@ -215,6 +225,7 @@ export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat }: 
         </svg>
         <span>{t("chat.quoteSelection")}</span>
       </button>
+      {showCopy && <SelectionCopy key={quotedSelection.original} text={quotedSelection.original} />}
       {startSideChat && (
         <button
           type="button"

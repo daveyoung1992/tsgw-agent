@@ -21,6 +21,7 @@
 | [release](release/AGENTS.md) | `index.js` / `index.d.ts`：包身份及更新通道；`.mjs`：显式构建命令 | [发布说明](release/README.md) |
 | [branding](branding/AGENTS.md) | `index.ts`：图标 URL、metadata 与 manifest 图标 | 模块规则 |
 | [notice-dismiss](notice-dismiss/AGENTS.md) | `index.ts`：关闭按钮；`useNoticeDismiss.ts`：独立 Hook 入口 | 模块规则；[浏览器回归](notice-dismiss/e2e.mjs) |
+| [selection-actions](selection-actions/AGENTS.md) | `index.ts` 提供选区浮窗的位置、复制按钮和浏览器偏好 | 模块规则 |
 | [session-title](session-title/AGENTS.md) | `index.ts`：`TITLE_PROMPT` | 模块规则 |
 | [goal-control](goal-control/AGENTS.md) | Node-only `index.ts`：普通会话的可选 Goal 控制桥 | 模块规则 |
 | [session-management](session-management/AGENTS.md) | Node-only `index.ts`：共享清单、通知受理、读取、改名、归档与工具注册 | 模块规则；[调用技能](session-management/skills/tsgw-session-management/SKILL.md) |
