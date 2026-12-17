@@ -2,6 +2,10 @@
 
 `tsgw-agent` 由 `.github/workflows/tsgw-npm.yml` 发布。包名、CLI、仓库身份和源版本持久化在 manifest 与 lock 中；CI 只为产物赋版本号。上游发布说明见 [docs/release.md](../../docs/release.md)，fork 使用本指南。
 
+## 受管安装
+
+本 fork 的现行发布与安装规则见[根目录 AGENTS.md](../../AGENTS.md#managed-npm-releases)。日常发布只走下文的 OIDC `publish` 和 `verify`。首次暂存与凭据检查仅保留作初始化记录。受管实例从 npm 的作用域包更新，服务启动前设置 `PI_WEB_SKIP_VERSION_CHECK=1`。此时 `/api/app-update` 返回当前版本且不查询注册表。该开关不限制显式 CLI `update` 或 `update --check`，受管环境不要调用这两个命令。
+
 ## 独立 fork 的凭据检查
 
 在 `tsgw` 分支的 Actions 页面运行 `Check npm staging access`。工作流只在指定 fork 上接受仓库所有者触发，凭据来自 `npm` 环境的 `NPM_STAGE_TOKEN`。成功表示官方注册表识别该凭据。作用域写权限、暂存、人工批准和 OIDC 需分别验证。验证完成或首次暂存完成后，按照实际用途撤销不再使用的临时凭据。
@@ -13,6 +17,10 @@
 1. 默认的 `check` 构建 `@youngwawapro/tsgw-agent@next`，校验实际归档，运行 Chromium 安装验收并复查摘要。它不使用发布密钥。仓库所有者也可在推送到 `tsgw` 的末次提交信息中加入 `[npm-check]`，运行同样的检查并保留一天构建制品。该标记优先于自动发布开关，整次推送跳过发布任务。更新上游后复核补丁范围、运行时依赖和归档检查，确认没有恢复监控。发布包排除 Next.js 构建日志、诊断、类型和文件追踪清单，避免附带构建机路径及源码清单。部分 Next 服务端清单和组件引用需要保留一致的绝对路径。工作流要求 GitHub 托管 runner 和标准检出路径，验证归档内的 Next 构建根。本机仅能运行离线检查，本机制品不得暂存或发布。静态检查只覆盖已知标识。
 2. 首次执行 `stage` 前确认包名、仓库归属和账号公开邮箱。首次暂存会产生公开占位版本。使用 `npm` 环境里的短期 `NPM_STAGE_TOKEN`，核对账号后暂存，维护者在 npm 网页使用双重验证审批。暂存成功后撤销并删除临时密钥。状态不明时先查记录，避免重复操作。
 3. 在该包绑定 `daveyoung1992/tsgw-agent`、`pi-web-npm.yml`、`npm` 环境的可信发布者，允许直接发布。仅在已批准的 `next` 存在后使用 `publish`。发布后核对注册表返回的完整性。环境限制到 `tsgw` 分支。仅在确认需要每次推送发布预览时设置仓库变量 `PI_WEB_NPM_AUTO_NEXT=true`。
+
+### 显式请求发布
+
+仓库所有者也可以把已审查的提交快进推到 `tsgw`，末次提交信息完整写作 `release: publish scoped Web preview [npm-next]`。该入口走相同的构建、受保护环境、OIDC 发布和只读核验。普通推送保持原有行为，`[npm-check]` 只构建。切勿为等待注册表同步而重复提交。
 
 ### 发布后的核对
 

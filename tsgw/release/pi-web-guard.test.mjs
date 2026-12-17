@@ -71,6 +71,12 @@ test('scoped release inspects the archive before smoke and uses only its reviewe
     pos = raw.indexOf(start);
   }
   const mark = "contains(github.event.head_commit.message, '[npm-check]')";
+  const request = "(github.event_name == 'push' && !github.event.forced && github.event.head_commit.message == 'release: publish scoped Web preview [npm-next]')";
+  for (const job of [wf.jobs.build, wf.jobs.release]) {
+    assert.ok(job.if.includes(request));
+    assert.ok(job.if.includes('github.triggering_actor == github.repository_owner'));
+    assert.ok(job.if.includes("github.ref == 'refs/heads/tsgw'"));
+  }
   assert.ok(wf.jobs.build.if.includes(mark));
   assert.ok(wf.jobs.release.if.includes('!' + mark));
   assert.ok(wf.jobs.build.if.includes('github.actor == github.repository_owner'));

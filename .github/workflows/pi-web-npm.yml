@@ -28,6 +28,7 @@ jobs:
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
       github.ref == 'refs/heads/tsgw' &&
       (github.event_name == 'workflow_dispatch' || vars.PI_WEB_NPM_AUTO_NEXT == 'true' ||
+       (github.event_name == 'push' && !github.event.forced && github.event.head_commit.message == 'release: publish scoped Web preview [npm-next]') ||
        (github.event_name == 'push' && contains(github.event.head_commit.message, '[npm-check]')))
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -100,6 +101,7 @@ jobs:
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
       ((github.event_name == 'push' && vars.PI_WEB_NPM_AUTO_NEXT == 'true' &&
         !contains(github.event.head_commit.message, '[npm-check]')) ||
+       (github.event_name == 'push' && !github.event.forced && github.event.head_commit.message == 'release: publish scoped Web preview [npm-next]') ||
        (github.event_name == 'workflow_dispatch' && (inputs.mode == 'stage' || inputs.mode == 'publish')))
     runs-on: ubuntu-latest
     timeout-minutes: 12

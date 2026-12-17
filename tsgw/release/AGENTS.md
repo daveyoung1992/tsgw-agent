@@ -15,7 +15,7 @@
 - `build.test.mjs`：验证发布工作流、Next.js 配置和打包前 source map 清理。用临时文件执行清理步骤。
 - `smoke-isolation.test.mjs` 验证私有 HOME、agent 和 npm 配置。`smoke-install-scripts.test.mjs` 用当前 npm 离线安装无依赖的测试 tgz 并验证 postinstall。`smoke-lifecycle.test.mjs` 使用真实晚期退出、独立进程组与持端口子进程验证清理及最终状态。
 - `index.js` / `index.d.ts`：原生 CommonJS 公共 API（外部使用模块根路径或显式 `index.js`，不保留旧文件转发壳）；包身份、SemVer、`next` / `latest` 通道、注册表元数据与源码链接。JS 保持原生 CommonJS，根 manifest 固定从 `../../package.json` 加载，不依赖 cwd、TypeScript 转译或 Next 编译。
-- `*.test.mjs` 使用真实实现、工作流内联脚本及临时 fixture，注册表与镜像请求使用模拟响应。
+- `*.test.mjs` 使用真实实现、工作流内联脚本及临时 fixture，注册表与镜像请求使用模拟响应。`managed-update.test.mjs` 单独加载开启 `PI_WEB_SKIP_VERSION_CHECK` 的 Web 路由，验证零注册表请求。显式 CLI 更新独立于该开关。
 
 登录与 Playwright 登录辅助属于 `../login2/`。
 
@@ -29,11 +29,11 @@
 | `lib/pi-web-options.test.mjs`：helper require | 测试跟随新路径，保留命令名断言 |
 | `.github/workflows/tsgw-npm.yml` 的发布测试、版本、构建、打包及冒烟步骤 | `Release helper tests` 显式运行 `tsgw/release/*.test.mjs`。两通道共用构建，打包前清理 `.next` 中的 source map |
 | `.github/workflows/tsgw-npm.yml`：`publish.outputs.published` 和 `mirror` job | 仅成功执行发布才启动镜像验收。独立 job 使用只读仓库权限，等待传播期间释放 npm 发布并发组 |
-| `.github/workflows/pi-web-npm.yml` | 独立作用域的预览构建和一次性暂存。仓库所有者在 `tsgw` 推送的末次提交可用 `[npm-check]` 单独触发构建验收，即使自动预览开启也跳过整个发布任务。应用补丁后检查清单和锁文件。不得向构建、测试和打包步骤提供发布凭据。先检查压缩包，再安装测试。审批后的日常发布使用可信发布者。仅首次尝试允许发布。独立 `verify` 任务重读同一制品与 npm 元数据，不使用发布环境或写权限。超时先查是否已被接收，不能直接重发。 |
+| `.github/workflows/pi-web-npm.yml` | 独立作用域的预览构建和一次性暂存。仓库所有者在 `tsgw` 推送的末次提交可用 `[npm-check]` 单独触发构建验收，即使自动预览开启也跳过整个发布任务。应用补丁后检查清单和锁文件。不得向构建、测试和打包步骤提供发布凭据。先检查压缩包，再安装测试。审批后的日常发布使用可信发布者。仓库所有者可在非强制推送时使用发行说明中完整的 `[npm-next]` 提交信息主动请求发版。仅首次尝试允许发布。独立 `verify` 任务重读同一制品与 npm 元数据，不使用发布环境或写权限。超时先查是否已被接收，不能直接重发。 |
 | `.github/workflows/pi-web-npm-check.yml` | 独立的 fork 认证检查。仅仓库所有者在 `tsgw` 手动触发或更新此文件时运行。无检出、制品或发布权限请求，只向 npm 官方身份接口发送 GET，不打印身份、凭据和响应。 |
 | `.github/workflows/tsgw-npm-bootstrap.yml`：版本公式注释 | 仅修正文档性源码路径，初始化与认证行为不变 |
 | `package.json` 的 `files` 和 `scripts.test` | 包内保留原始运行时文件与发布文档，排除 `.next` 下的 source map、构建 trace、诊断、类型和 `.nft.json` 文件追踪清单。`npm test` 通过 `tsgw/**/*.test.mjs` 发现所有模块测试 |
-| 根 `README.md`、`AGENTS.md`、`tsgw/AGENTS.md`、`e2e/README.md` | 发布说明索引指向本模块 `README.md`，登录行为见 `../login2/README.md` |
+| 根 `README.md`、`AGENTS.md`、`tsgw/AGENTS.md`、`e2e/README.md` | 根 `AGENTS.md` 规定作用域包的 OIDC 发布与受管安装边界。发布说明索引指向本模块 `README.md`，登录行为见 `../login2/README.md` |
 
 没有通用共享代码重构。`bin/run-records.js` 的既有 `tsgw-agent` 进程识别保持原样；`lib/pi-web-cli-commands.test.mjs` 通过实际 `runUpdate()` 验证稳定版与预览版的同通道更新。
 
