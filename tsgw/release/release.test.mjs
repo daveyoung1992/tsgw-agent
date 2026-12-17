@@ -175,7 +175,8 @@ test("npm pack JSON accepts both npm 11 arrays and npm 12 keyed objects", () => 
 
 test("packing requires login2 routes, generated assets and license without dev data", () => {
   assert.equal(verifyPack(manifest, files).tag, "latest");
-  for (const path of [".env.local", ".npmrc", "public/.env", ".git/config", ".next/dev/server.js", ".next/cache/cache", ".next/server/route-cache/foo", ".next/server/chunks/page.js.map", ".next/static/app.css.map", ".next/build.log", "public/private.key", "public/id_rsa", "public/credentials.json", "public/service-account.json", "bin/.aws/config", "public/cert.p12"]) {
+  for (const path of [".next/trace", ".next/trace-build", ".next/diagnostics/build.json", ".next/types/routes.d.ts",
+    ".next/next-server.js.nft.json", ".next/server/app/page.js.nft.json", ".env.local", ".npmrc", "public/.env", ".git/config", ".next/dev/server.js", ".next/cache/cache", ".next/server/route-cache/foo", ".next/server/chunks/page.js.map", ".next/static/app.css.map", ".next/build.log", "public/private.key", "public/id_rsa", "public/credentials.json", "public/service-account.json", "bin/.aws/config", "public/cert.p12"]) {
     assert.throws(() => verifyPack(manifest, [...files, path]), undefined, path);
   }
   assert.throws(() => verifyPack(manifest, files.filter((file) => !file.endsWith("pi-password.mp3"))));

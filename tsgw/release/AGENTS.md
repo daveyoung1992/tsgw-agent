@@ -32,7 +32,7 @@
 | `.github/workflows/pi-web-npm.yml` | 独立作用域的预览构建和一次性暂存。应用补丁后检查清单和锁文件。不得向构建、测试和打包步骤提供发布凭据。先检查压缩包，再安装测试。审批后的日常发布使用可信发布者。 |
 | `.github/workflows/pi-web-npm-check.yml` | 独立的 fork 认证检查。仅仓库所有者在 `tsgw` 手动触发或更新此文件时运行。无检出、制品或发布权限请求，只向 npm 官方身份接口发送 GET，不打印身份、凭据和响应。 |
 | `.github/workflows/tsgw-npm-bootstrap.yml`：版本公式注释 | 仅修正文档性源码路径，初始化与认证行为不变 |
-| `package.json` 的 `files` 和 `scripts.test` | 包内保留原始运行时文件与发布文档，排除 `.next` 下的 source map。`npm test` 通过 `tsgw/**/*.test.mjs` 发现所有模块测试 |
+| `package.json` 的 `files` 和 `scripts.test` | 包内保留原始运行时文件与发布文档，排除 `.next` 下的 source map、构建 trace、诊断、类型和 `.nft.json` 文件追踪清单。`npm test` 通过 `tsgw/**/*.test.mjs` 发现所有模块测试 |
 | 根 `README.md`、`AGENTS.md`、`tsgw/AGENTS.md`、`e2e/README.md` | 发布说明索引指向本模块 `README.md`，登录行为见 `../login2/README.md` |
 
 没有通用共享代码重构。`bin/run-records.js` 的既有 `tsgw-agent` 进程识别保持原样；`lib/pi-web-cli-commands.test.mjs` 通过实际 `runUpdate()` 验证稳定版与预览版的同通道更新。
