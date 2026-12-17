@@ -106,7 +106,8 @@ export function registerMcp(pi, agentDir) {
     user = readConfig(join(agentDir, 'mcp.json'), 'mcpServers');
     project = ctx.isProjectTrusted?.() === true
       ? readConfig(join(ctx.cwd, '.pi', 'mcp.json'), 'mcpServers') : { status: 'excluded' };
-    const native = typeof pi.registerMcpServer === 'function' && typeof pi.unregisterMcpServer === 'function';
+    const native = typeof pi.registerMcpServer === 'function' && typeof pi.unregisterMcpServer === 'function' &&
+      typeof pi.getAllTools === 'function';
     status.length = 0;
     if (!valid) return;
     for (const [name, entry] of entries) {
@@ -157,14 +158,13 @@ export function registerMcp(pi, agentDir) {
       // A native list without a target fans out, including to any managed server
       // whose base exposure was changed in /mcp during the session.
       const target = event.input?.server;
-      if (typeof target !== 'string' || !target ||
-          registered.has(namespaceFor(target))) {
+      if (typeof target !== 'string' || !target || registered.has(namespaceFor(target))) {
         return { block: true, reason: 'MCP resources require an explicit file-managed server.' };
       }
       return;
     }
     if (!event.toolName.startsWith('mcp__')) return;
-    const info = pi.getAllTools?.().find(item => item.name === event.toolName);
+    const info = pi.getAllTools().find(item => item.name === event.toolName);
     const namespace = info?.namespace?.name;
     // Aliases can contain the same separator Pi uses between a namespace and a tool.
     if (!namespace && [...registered.keys()].some(key => event.toolName.startsWith(`${key}__`))) {
@@ -202,9 +202,11 @@ export function registerMcp(pi, agentDir) {
   pi.registerCommand('toolkit-mcp', {
     description: '查看脱敏的套件 MCP 配置与注册状态',
     handler: async (_args, ctx) => {
-      const lines = [`pi-toolkit-mcp.json ${configured} · 用户清单 ${user?.status ?? 'pending'} · 项目清单 ${project?.status ?? 'pending'}`];
-      lines.push(...status);
-      lines.push('仅配置和注册诊断。认证、只读查询和写入保护实测均未执行。');
+      const lines = [
+        `pi-toolkit-mcp.json ${configured} · 用户清单 ${user?.status ?? 'pending'} · 项目清单 ${project?.status ?? 'pending'}`,
+        ...status,
+        '仅配置和注册诊断。认证、只读查询和写入保护实测均未执行。',
+      ];
       ctx.ui.notify(lines.join('\n'), 'info');
     },
   });

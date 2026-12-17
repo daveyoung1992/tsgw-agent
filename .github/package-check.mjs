@@ -39,9 +39,21 @@ if (mode !== 'check') {
   assert.equal(env.EXPECTED_DIGEST, digest);
   const response = await fetch(registry+name.replace('/','%2f'),{redirect:'error',signal:AbortSignal.timeout(15000),headers:{'cache-control':'no-cache'}});
   if (mode === 'stage') {
-    assert.equal(response.status,404,'Refusing to stage a package that is already visible');
-    const placeholder = await fetch(registry+name+'/0.0.0-stage',{redirect:'error',signal:AbortSignal.timeout(15000)});
-    assert.equal(placeholder.status,404, 'Pending approval or registry error');
+    // Before approval the packument can return 404 while the placeholder is visible.
+    assert.equal(version, '0.13.2');
+    assert([200,404].includes(response.status));
+    const placeholder = await fetch(registry+name+'/latest',{redirect:'error',signal:AbortSignal.timeout(15000)});
+    assert.equal(placeholder.status,200);
+    const metadata = await placeholder.json();
+    assert.equal(metadata.name,name);
+    assert.equal(metadata.version,'0.0.0-stage');
+    assert(metadata.maintainers.some(person=>person.name==='youngwawapro'));
+    if (response.status===200) {
+      const npm = await response.json();
+      assert.equal(npm.name,name);
+      assert.deepEqual(Object.keys(npm.versions),['0.0.0-stage']);
+      assert(!npm['dist-tags'].next);
+    }
   } else {
     assert.equal(response.status,200);
     const npm = await response.json();
