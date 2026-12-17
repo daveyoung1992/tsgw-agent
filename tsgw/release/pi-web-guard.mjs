@@ -91,24 +91,7 @@ function checkArtifact(mode, e) {
   assert.match(e.GITHUB_SHA, /^[a-f0-9]{40}$/);
   assert.match(e.VERSION, channel);
   assert.equal(e.VERSION.split('-dev.')[1], `${e.GITHUB_RUN_NUMBER}.${e.GITHUB_RUN_ATTEMPT}.g${e.GITHUB_SHA.slice(0, 12)}`);
-  if (mode === 'stage' && e.GITHUB_EVENT_NAME === 'push') {
-    // Bound to this one owner-initiated bootstrap, in the npm environment.
-    const before = '4a63139646a8befe44ab764014ffbeb86a94ac64';
-    assert.equal(e.GITHUB_REPOSITORY_ID, '1498652897');
-    assert.equal(e.GITHUB_ACTOR, 'daveyoung1992');
-    assert.equal(e.GITHUB_TRIGGERING_ACTOR, e.GITHUB_ACTOR);
-    assert.equal(e.GITHUB_RUN_ATTEMPT, '1');
-    const payload = JSON.parse(readFileSync(e.GITHUB_EVENT_PATH, 'utf8'));
-    assert.equal(payload.before, before);
-    assert.equal(payload.after, e.GITHUB_SHA);
-    assert.equal(payload.forced, false);
-    assert.equal(payload.head_commit.message.trim(), 'ci(npm): stage the first scoped preview [npm-bootstrap]');
-    const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-    assert.equal(git('rev-list', '-1', '--parents', 'HEAD'), e.GITHUB_SHA + ' ' + before);
-    assert.deepEqual(git('diff', '--name-only', before, e.GITHUB_SHA).split('\n'), [
-      '.github/workflows/pi-web-npm.yml', 'tsgw/release/pi-web-guard.mjs',
-    ]);
-  } else if (mode === 'stage') assert.equal(e.GITHUB_EVENT_NAME, 'workflow_dispatch');
+  if (mode === 'stage') assert.equal(e.GITHUB_EVENT_NAME, 'workflow_dispatch');
   const dir = resolve(e.RUNNER_TEMP, 'pkg');
   const filename = `youngwawapro-tsgw-agent-${e.VERSION}.tgz`;
   const tarball = join(dir, filename);
