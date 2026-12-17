@@ -60,10 +60,28 @@ function checkBuildLocation(tarball, e) {
   if (e.GITHUB_ACTIONS !== 'true' || e.RUNNER_ENVIRONMENT !== 'github-hosted' || e.GITHUB_WORKSPACE !== expected) {
     throw new Error('Publishing requires the hosted clean checkout');
   }
-  const info = JSON.parse(execFileSync('tar', ['-xzOf', tarball, 'package/.next/required-server-files.json'], { encoding: 'utf8' }));
-  if ([info.appDir, info.config?.outputFileTracingRoot, info.config?.turbopack?.root].some((dir) => dir !== expected)) {
+  const manifest = (suffix) => execFileSync('tar', ['-xzOf', tarball, 'package/.next/required-server-files.' + suffix], { encoding: 'utf8' });
+  const json = manifest('json');
+  if (manifest('js') !== 'self.__SERVER_FILES_MANIFEST=' + json) {
+    throw new Error('Next server manifests disagree');
+  }
+  const { appDir, config } = JSON.parse(json);
+  const roots = [appDir, config?.repoRoot, config?.outputFileTracingRoot, config?.turbopack?.root];
+  if (roots.some((dir) => dir !== expected)) {
     throw new Error('Refusing an archive with an unexpected build directory');
   }
+  // Check path-bearing loader rules, including nested rules and object-form loaders.
+  function checkRule(field) {
+    if (typeof field === 'string') {
+      if ((field.startsWith('/') && !field.startsWith(expected + '/')) ||
+          field.includes('\\') || field.split('/').includes('..')) {
+        throw new Error('Unexpected build loader path');
+      }
+    } else if (field && typeof field === 'object') {
+      for (const value of Object.values(field)) checkRule(value);
+    }
+  }
+  checkRule(config.turbopack.rules);
 }
 
 function checkArtifact(mode, e) {

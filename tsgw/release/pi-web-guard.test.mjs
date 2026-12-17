@@ -16,7 +16,7 @@ const repo = 'daveyoung1992/tsgw-agent';
 const version = '0.1.0-dev.2.1.g0123456789ab';
 
 const workspace = '/home/runner/work/tsgw-agent/tsgw-agent';
-function sample(t, buildDir = workspace) {
+function sample(t, buildDir = workspace, { repoRoot = buildDir, loader = buildDir + '/loader.cjs', mismatch = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pi-web-npm-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, 'package'));
@@ -31,9 +31,11 @@ function sample(t, buildDir = workspace) {
   writeFileSync(join(dir, 'package', 'package.json'), JSON.stringify(manifest));
   writeFileSync(join(dir, 'package', 'server.js'), bridge);
   mkdirSync(join(dir, 'package', '.next'));
-  writeFileSync(join(dir, 'package', '.next', 'required-server-files.json'), JSON.stringify({
-    appDir: buildDir, config: { outputFileTracingRoot: buildDir, turbopack: { root: buildDir } },
-  }));
+  const info = JSON.stringify({ appDir: buildDir, config: { repoRoot, outputFileTracingRoot: buildDir,
+    turbopack: { root: buildDir, rules: { '*.js': { loaders: [{ loader }] } } } } });
+  writeFileSync(join(dir, 'package', '.next', 'required-server-files.json'), info);
+  writeFileSync(join(dir, 'package', '.next', 'required-server-files.js'),
+    'self.__SERVER_FILES_MANIFEST=' + (mismatch ? '{}' : info));
   const path = join(dir, 'pkg', filename);
   execFileSync('tar', ['-czf', path, 'package'], { cwd: dir, env: { ...process.env, COPYFILE_DISABLE: '1' } });
   const digest = createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -123,6 +125,13 @@ test('the local check cannot promote local build roots to staging or trusted pub
   const env = sample(t);
   for (const change of [{ GITHUB_ACTIONS: undefined }, { RUNNER_ENVIRONMENT: 'self-hosted' }, { GITHUB_WORKSPACE: '/tmp/other' }]) {
     await assert.rejects(guard('stage', { ...env, ...change }, noNetwork), /hosted clean checkout/);
+  }
+});
+
+test('both Next manifests, repository root and loader paths must describe the same hosted build', async (t) => {
+  for (const change of [{ repoRoot: '/tmp/checkout' }, { mismatch: true }, { loader: '/tmp/loader.cjs' },
+    { loader: workspace + '-other/loader.cjs' }, { loader: workspace + '/../loader.cjs' }]) {
+    await assert.rejects(guard('stage', sample(t, workspace, change), noNetwork), /build directory|manifests disagree|loader path/);
   }
 });
 
