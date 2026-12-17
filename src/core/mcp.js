@@ -1,0 +1,211 @@
+import { accessSync, closeSync, constants, fstatSync, openSync, readFileSync, statSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+
+// Reviewed operations are an upper bound on unattended calls, not a default exposure list.
+const adapters = {
+  'magpie-web': { httpOnly: true, unattended: ['web_search', 'web_fetch'] },
+  'magpie-image': { httpOnly: true, unattended: [] },
+  'magpie-vision': { httpOnly: true, unattended: [] },
+  docmost: { serial: true, unattended: ['page_list', 'page_info', 'search'] },
+  plane: { unattended: ['list_projects', 'list_work_items', 'retrieve_work_item'] },
+  gitlab: { unattended: ['list_projects', 'get_project', 'get_file_contents'] },
+  documents: { unattended: ['list_documents', 'get_document'] },
+};
+const resources = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']);
+const envName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const normalized = name => name.replaceAll('-', '_');
+const namespaceFor = name => `mcp__${normalized(name)}`;
+const onlyKeys = (value, keys) => object(value) && Object.keys(value).every(key => keys.includes(key));
+
+function readConfig(path, field, userOnly = false) {
+  let fd;
+  try {
+    if (userOnly) {
+      fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      if (!fstatSync(fd).isFile()) return { status: 'invalid' };
+    }
+    const data = JSON.parse(readFileSync(fd ?? path, 'utf8').replace(/^\uFEFF/, ''));
+    if (!object(data) || (data[field] !== undefined && !object(data[field]))) return { status: 'invalid' };
+    return { status: 'present', entries: data[field] ?? {}, data };
+  } catch (error) {
+    return { status: error.code === 'ENOENT' ? 'absent' : 'invalid' };
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function matches(file, name) {
+  return Object.keys(file.entries ?? {}).some(key => normalized(key) === normalized(name));
+}
+
+function localPath(value) {
+  return typeof value === 'string' && isAbsolute(value) && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+function prepareServer(namespace, entry, policy) {
+  const base = ['adapter', 'enabled', 'transport', 'tools', 'timeout'];
+  if (!policy || typeof entry.enabled !== 'boolean') return { status: 'invalid' };
+  if (!entry.enabled) return { status: 'disabled' };
+  const timeout = entry.timeout ?? 30;
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 60 || !object(entry.tools)) return { status: 'invalid' };
+  const tools = Object.entries(entry.tools);
+  const prefix = `${namespace}__`;
+  if (!tools.length || tools.length > 32 || tools.some(([tool, exposure]) =>
+    !/^[A-Za-z0-9_]+$/.test(tool) || Object.hasOwn(Object.prototype, tool) ||
+    prefix.length + tool.length > 64 || !['direct', 'codemode'].includes(exposure))) return { status: 'invalid' };
+  const config = {
+    enabled: true, timeout, exposure: 'hidden', toolExposure: Object.fromEntries([['*', 'hidden'], ...tools]),
+  };
+  if (entry.transport === 'http' && onlyKeys(entry, [...base, 'url', 'bearerEnv'])) {
+    const url = typeof entry.url === 'string' && URL.canParse(entry.url) ? new URL(entry.url) : undefined;
+    if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
+        typeof entry.bearerEnv !== 'string' || !envName.test(entry.bearerEnv)) return { status: 'invalid' };
+    if (!process.env[entry.bearerEnv]?.trim()) return { status: 'missing-credential' };
+    Object.assign(config, { url: url.href, headers: { Authorization: `Bearer \${${entry.bearerEnv}}` } });
+  } else if (!policy.httpOnly && entry.transport === 'stdio' &&
+      onlyKeys(entry, [...base, 'command', 'cwd', 'args', 'env'])) {
+    const args = entry.args ?? [];
+    const env = entry.env ?? {};
+    if (!localPath(entry.command) || !localPath(entry.cwd) || !Array.isArray(args) ||
+        args.some(arg => typeof arg !== 'string' || arg.includes('\0') || arg.startsWith('~/')) ||
+        !object(env) || Object.entries(env).some(([key, ref]) =>
+          !envName.test(key) || typeof ref !== 'string' || !envName.test(ref))) return { status: 'invalid' };
+    if (Object.values(env).some(ref => !process.env[ref]?.trim())) return { status: 'missing-credential' };
+    try {
+      if (!statSync(entry.command).isFile() || !statSync(entry.cwd).isDirectory()) return { status: 'missing-dependency' };
+      accessSync(entry.command, constants.X_OK);
+      accessSync(entry.cwd, constants.X_OK);
+    } catch { return { status: 'missing-dependency' }; }
+    Object.assign(config, { command: entry.command, cwd: entry.cwd, args,
+      env: Object.fromEntries(Object.entries(env).map(([key, ref]) => [key, `\${${ref}}`])) });
+  } else return { status: 'invalid' };
+  return { status: 'ready', config, tools: new Set(tools.map(([tool]) => tool)) };
+}
+
+export function registerMcp(pi, agentDir) {
+  const requested = readConfig(join(agentDir, 'pi-toolkit-mcp.json'), 'services', true);
+  const entries = Object.entries(requested.entries ?? {});
+  const names = entries.map(([name]) => name);
+  const valid = requested.status === 'present' && requested.data.schemaVersion === 1 &&
+    onlyKeys(requested.data, ['schemaVersion', 'services']) && object(requested.data.services) &&
+    names.every(name => /^[A-Za-z0-9_-]{1,56}$/.test(name) && !Object.hasOwn(Object.prototype, name)) &&
+    new Set(names.map(normalized)).size === names.length;
+  const configured = requested.status === 'present' && !valid ? 'invalid' : requested.status;
+  const registered = new Map();
+  const status = [];
+  let user;
+  let project;
+  let docmostCall;
+  let closed = true;
+
+  // The factory runs synchronously. Wait for the session's resolved directory and trust
+  // before registering anything the native MCP extension could immediately connect to.
+  pi.on('session_start', (_event, ctx) => {
+    closed = false;
+    user = readConfig(join(agentDir, 'mcp.json'), 'mcpServers');
+    project = ctx.isProjectTrusted?.() === true
+      ? readConfig(join(ctx.cwd, '.pi', 'mcp.json'), 'mcpServers') : { status: 'excluded' };
+    const native = typeof pi.registerMcpServer === 'function' && typeof pi.unregisterMcpServer === 'function';
+    status.length = 0;
+    if (!valid) return;
+    for (const [name, entry] of entries) {
+      const adapterId = object(entry) && Object.hasOwn(entry, 'adapter') && typeof entry.adapter === 'string'
+        ? entry.adapter : undefined;
+      const policy = Object.hasOwn(adapters, adapterId) ? adapters[adapterId] : undefined;
+      let state;
+      if (matches(project, name)) state = 'project-file';
+      else if (matches(user, name)) state = 'user-file';
+      else if (user.status === 'invalid' || project.status === 'invalid') state = 'file-check-failed';
+      else {
+        const namespace = namespaceFor(name);
+        const result = prepareServer(namespace, entry, policy);
+        state = result.status;
+        if (state === 'ready') {
+          state = 'host-unsupported';
+          if (native) {
+            // Install the gate before a registration becomes visible to Pi.
+            registered.set(namespace, { name, policy, tools: result.tools });
+            try {
+              pi.registerMcpServer(name, result.config);
+              state = 'registered';
+            } catch {
+              registered.delete(namespace);
+              state = 'registration-rejected';
+            }
+          }
+        }
+      }
+      status.push(`${policy ? adapterId : 'unknown-adapter'} ${state}`);
+    }
+  });
+
+  pi.on('session_shutdown', () => {
+    closed = true;
+    for (const { name } of registered.values()) pi.unregisterMcpServer(name);
+    registered.clear();
+    docmostCall = undefined;
+  });
+
+  pi.on('tool_execution_end', event => {
+    if (event.toolCallId === docmostCall) docmostCall = undefined;
+  });
+
+  pi.on('tool_call', async (event, ctx) => {
+    if (registered.size === 0) return;
+    if (resources.has(event.toolName)) {
+      // A native list without a target fans out, including to any managed server
+      // whose base exposure was changed in /mcp during the session.
+      const target = event.input?.server;
+      if (typeof target !== 'string' || !target ||
+          registered.has(namespaceFor(target))) {
+        return { block: true, reason: 'MCP resources require an explicit file-managed server.' };
+      }
+      return;
+    }
+    if (!event.toolName.startsWith('mcp__')) return;
+    const info = pi.getAllTools?.().find(item => item.name === event.toolName);
+    const namespace = info?.namespace?.name;
+    // Aliases can contain the same separator Pi uses between a namespace and a tool.
+    if (!namespace && [...registered.keys()].some(key => event.toolName.startsWith(`${key}__`))) {
+      return { block: true, reason: 'MCP tool namespace could not be verified.' };
+    }
+    const server = registered.get(namespace);
+    if (!server) return;
+    const prefix = `${namespace}__`;
+    const tool = event.toolName.slice(prefix.length);
+    if (!event.toolName.startsWith(prefix) || !server.tools.has(tool)) {
+      return { block: true, reason: 'MCP tool is outside the configured allowlist.' };
+    }
+
+    const denied = { block: true, reason: 'MCP operation requires explicit interactive confirmation.' };
+    if (closed || ctx.signal?.aborted) return denied;
+    const hints = info.annotations;
+    if (!server.policy.unattended.includes(tool) || hints?.readOnlyHint === false || hints?.destructiveHint === true) {
+      if (ctx.hasUI !== true || typeof ctx.ui?.confirm !== 'function') return denied;
+      try {
+        const preview = JSON.stringify(event.input ?? {}, (key, value) =>
+          /token|secret|password|passphrase|authorization|cookie|api.?key/i.test(key) ? '[redacted]' : value, 2);
+        if (preview.length > 4000) return { block: true, reason: 'MCP arguments exceed the confirmation display limit.' };
+        const route = event.parentToolCallId ? '间接调用' : '直接调用';
+        const approved = await ctx.ui.confirm(`允许 ${server.name}/${tool}？`,
+          `${route}。请核对本次操作参数。\n${preview}`, { signal: ctx.signal, timeout: 60_000 });
+        if (approved !== true || closed || ctx.signal?.aborted || registered.get(namespace) !== server) return denied;
+      } catch { return denied; }
+    }
+    if (server.policy.serial) {
+      if (docmostCall !== undefined || !event.toolCallId) return { block: true, reason: 'Docmost allows one in-flight call per session.' };
+      docmostCall = event.toolCallId;
+    }
+  });
+
+  pi.registerCommand('toolkit-mcp', {
+    description: '查看脱敏的套件 MCP 配置与注册状态',
+    handler: async (_args, ctx) => {
+      const lines = [`pi-toolkit-mcp.json ${configured} · 用户清单 ${user?.status ?? 'pending'} · 项目清单 ${project?.status ?? 'pending'}`];
+      lines.push(...status);
+      lines.push('仅配置和注册诊断。认证、只读查询和写入保护实测均未执行。');
+      ctx.ui.notify(lines.join('\n'), 'info');
+    },
+  });
+}
