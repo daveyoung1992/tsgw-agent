@@ -24,7 +24,7 @@ pi.events.emit('pi-web.goal-control.v1', {
 | 接入点 | 用途 |
 | --- | --- |
 | `lib/rpc-manager.ts` 的 `startRpcSession` | 给普通父会话传入原有 `eventBus`，排除 Chat only、侧聊和子代理。 |
-| `lib/agent-session-wrapper.ts` 的 `AgentSessionWrapperOptions`、构造器 | 在 tracer 安装后、扩展绑定前连接总线，传入即时输入和子代理查询。与相邻 Node 模块一样使用相对路径加载模块根入口，已有 Jiti 测试未配置 `@` 别名。 |
+| `lib/agent-session-wrapper.ts` 的 `AgentSessionWrapperOptions`、构造器 | 在 SDK 创建会话后、扩展绑定前连接总线，传入即时输入和子代理查询。与相邻 Node 模块一样使用相对路径加载模块根入口，已有 Jiti 测试未配置 `@` 别名。 |
 | 同类 `runPrompt`、`deliverParkedPrompt` | 在串行准入内覆盖异步预检，注册命令派发、SDK 接受、失败或释放时交回标记。 |
 | 同类 `send`、`ensureExtensionsBound`、`shutdown`、`destroy` | Stop、扩展请求退出和宿主关闭的同步通知与释放。 |
 | 同类 `runReload`、`createExtensionCommandContextActions` | 先作废旧控制，紧接项目可信检查调用 SDK 重载，`beforeSessionStart` 重新核对适配器。保留 `lib/project-trust.test.mjs` 对两处重载顺序的校验。 |

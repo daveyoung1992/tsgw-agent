@@ -2,7 +2,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { createAgentSessionServices, createEventBus, getAgentDir, initTheme, SessionManager, SettingsManager, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "crypto";
 import { existsSync } from "fs";
-import { createTracingAgentSessionFromServices } from "../tsgw/agent-tracing";
+import { createAgentSessionWithRuntimeStreamAuth } from "../tsgw/agent-tracing/sdk-runtime";
 import { createSessionOwnerAccess, createWakeupExtension, getWakeupRuntime } from "../tsgw/wakeups/server";
 import { createSessionManagementExtension } from "../tsgw/session-management";
 import { llamaCppExtension } from "./pi-sdk-internals";
@@ -145,11 +145,7 @@ function registerRpcWrapper(wrapper: AgentSessionWrapper): void {
 const SUBAGENT_CONTROLLER = createSubagentController({
   getSession: (sessionId) => getRegistry().get(sessionId),
   registerSession: (inner, options) => {
-    const tracingParent = readSubagentRun(inner.sessionManager.getEntries(), inner.sessionId, inner.sessionFile ?? "");
     const wrapper = new AgentSessionWrapper(inner, {
-      ...(tracingParent ? { agentTracing: {
-        parentSessionId: tracingParent.parentSessionId, agentName: tracingParent.profile,
-      } } : {}),
       ...(options?.exactSystemPrompt !== undefined
         ? { exactSystemPrompt: options.exactSystemPrompt }
         : {}),
@@ -1044,7 +1040,7 @@ export async function startRpcSession(
         ? findDeferredModel(services.modelRuntime, defaultProvider, defaultModelId)
         : undefined)
       : undefined;
-    const { session: inner, modelFallbackMessage } = await createTracingAgentSessionFromServices({
+    const { session: inner, modelFallbackMessage } = await createAgentSessionWithRuntimeStreamAuth({
       services,
       sessionManager,
       ...(startupModel ? { model: startupModel } : {}),
@@ -1110,13 +1106,7 @@ export async function startRpcSession(
         if (!restored) reportRestoreFallback();
       }
       : undefined;
-    const tracingParent = subagentResources
-      ? readSubagentRun(sessionEntries, inner.sessionId, inner.sessionFile ?? "")
-      : null;
     const wrapper = new AgentSessionWrapper(inner, {
-      ...(tracingParent ? { agentTracing: {
-        parentSessionId: tracingParent.parentSessionId, agentName: tracingParent.profile,
-      } } : {}),
       webPlugins,
       ...(!chatOnly && !subagentResources && !isSideChat ? { goalControlBus: eventBus } : {}),
       rememberWebCards: !chatOnly && !subagentResources && !isSideChat,

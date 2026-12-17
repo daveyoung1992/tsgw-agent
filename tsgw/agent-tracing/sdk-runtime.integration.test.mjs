@@ -19,7 +19,7 @@ const { version } = JSON.parse(await readFile(findPackageJSON("@earendil-works/p
 const manifest = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
 assert.equal(version, manifest.dependencies["@earendil-works/pi-coding-agent"], "the auth contract regression must run against the pinned SDK");
 const jiti = createJiti(import.meta.url, { interopDefault: true });
-const { createTracingAgentSessionFromServices } = await jiti.import("./index.ts");
+const { createAgentSessionWithRuntimeStreamAuth } = await jiti.import("./index.ts");
 const fetch = globalThis.fetch;
 globalThis.fetch = () => { throw new Error("Network is forbidden in the tracing SDK regression"); };
 test.after(async () => { await Sentry.close(2000); globalThis.fetch = fetch; });
@@ -68,7 +68,7 @@ async function fixture(t, { adapted = true, settings, models, tools = [], onSess
       }] } : {}),
     },
   });
-  const create = adapted ? createTracingAgentSessionFromServices : createAgentSessionFromServices;
+  const create = adapted ? createAgentSessionWithRuntimeStreamAuth : createAgentSessionFromServices;
   const { session } = await create({ services, model: faux.getModel(), sessionManager: SessionManager.inMemory(cwd), tools });
   created = session;
   t.after(() => session.dispose());

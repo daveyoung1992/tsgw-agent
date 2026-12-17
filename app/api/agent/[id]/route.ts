@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { reportCatError } from "@/tsgw/cat-monitoring";
+import { logAgentError } from "@/tsgw/cat-monitoring";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { startRpcSession, getRpcSession, evictStaleRpcSession, setRpcSessionTools } from "@/lib/rpc-manager";
 import { cwdMissingBody, missingCwdFromBody } from "@/lib/missing-cwd";
@@ -75,7 +75,7 @@ export async function POST(
     const missingCwd = missingCwdFromBody(error);
     const status = httpErrorStatus(error);
     if (status === 404 || status >= 500) {
-      reportCatError(error, { source: "agent-api", operation: commandType, session_id: id, status });
+      logAgentError(error, { source: "agent-api", operation: commandType, session_id: id, status });
     }
     return NextResponse.json({
       error: errorMessage(error),
@@ -108,7 +108,7 @@ export async function GET(
   } catch (error) {
     const status = httpErrorStatus(error);
     if (status >= 500) {
-      reportCatError(error, { source: "agent-api", operation: "get_state", session_id: id, status });
+      logAgentError(error, { source: "agent-api", operation: "get_state", session_id: id, status });
     }
     return NextResponse.json({ error: errorMessage(error) }, { status });
   }

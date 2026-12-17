@@ -1,5 +1,5 @@
 import type { AgentWireEvent } from "./agent-events";
-import { reportCatError } from "../tsgw/cat-monitoring";
+import { logAgentError } from "../tsgw/cat-monitoring";
 import type { DebugEventConnectionSnapshot, DebugStreamCloseReason } from "./debug-types";
 
 export interface AgentEventSourceLike {
@@ -153,7 +153,7 @@ export class AgentEventConnection {
       // A once-ready EventSource may otherwise remain CONNECTING indefinitely.
       this.lastClose = { reason: "stuck", at: Date.now() };
       const closed = new AgentEventConnectionError("closed");
-      reportCatError(closed, {
+      logAgentError(closed, {
         source: "agent-events",
         session_id: connection.sessionId,
         reason: closed.status,
@@ -176,7 +176,7 @@ export class AgentEventConnection {
       const message = error instanceof Error ? error.message : String(error);
       this.lastError = { reason: "error", message, at: Date.now() };
       const connectionError = new AgentEventConnectionError("closed", message);
-      reportCatError(connectionError, {
+      logAgentError(connectionError, {
         source: "agent-events",
         session_id: sessionId,
         reason: connectionError.status,
@@ -286,7 +286,7 @@ export class AgentEventConnection {
     // A real failure of this stream: a readiness timeout, a refused start, an error event,
     // or a ready stream gone silent. A discard on its own is not one — a manual close, a
     // session switch and a hidden page releasing its stream all pass through `discard`.
-    reportCatError(error, {
+    logAgentError(error, {
       source: "agent-events",
       session_id: connection.sessionId,
       reason: error.status,

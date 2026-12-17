@@ -1,2 +1,2 @@
 export { AgentTracer } from "./tracer";
-export { createTracingAgentSessionFromServices } from "./sdk-runtime";
+export { createAgentSessionWithRuntimeStreamAuth } from "./sdk-runtime";

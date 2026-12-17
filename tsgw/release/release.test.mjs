@@ -26,8 +26,8 @@ function fixture(t) {
 
 const files = [
   "package.json", "LICENSE", "README.md", "next.config.ts", "bin/pi-web.js",
-  "tsgw/release/index.js", "tsgw/cat-monitoring/next-config.mjs", "bin/prepare-terminal.js", ".next/BUILD_ID", ".next/server/app/login2/page.js",
-  "tsgw/login2/README.md", "tsgw/release/README.md", "tsgw/cat-monitoring/BUILD.md", "public/login2/assets/emblem.webp",
+  "tsgw/release/index.js", "bin/prepare-terminal.js", ".next/BUILD_ID", ".next/server/app/login2/page.js",
+  "tsgw/login2/README.md", "tsgw/release/README.md", "public/login2/assets/emblem.webp",
   "public/login2/assets/pi-reference-license.txt",
   ...["permission", "password", "read", "verified", "welcome"].map((name) => `public/login2/assets/pi-${name}.mp3`),
 ];
@@ -175,7 +175,7 @@ test("npm pack JSON accepts both npm 11 arrays and npm 12 keyed objects", () => 
 
 test("packing requires login2 routes, generated assets and license without dev data", () => {
   assert.equal(verifyPack(manifest, files).tag, "latest");
-  for (const path of [".env.local", ".npmrc", "public/.env", ".git/config", ".next/dev/server.js", ".next/cache/cache", ".next/server/route-cache/foo", ".next/server/chunks/page.js.map", ".next/build.log", "public/private.key", "public/id_rsa", "public/credentials.json", "public/service-account.json", "bin/.aws/config", "public/cert.p12"]) {
+  for (const path of [".env.local", ".npmrc", "public/.env", ".git/config", ".next/dev/server.js", ".next/cache/cache", ".next/server/route-cache/foo", ".next/server/chunks/page.js.map", ".next/static/app.css.map", ".next/build.log", "public/private.key", "public/id_rsa", "public/credentials.json", "public/service-account.json", "bin/.aws/config", "public/cert.p12"]) {
     assert.throws(() => verifyPack(manifest, [...files, path]), undefined, path);
   }
   assert.throws(() => verifyPack(manifest, files.filter((file) => !file.endsWith("pi-password.mp3"))));

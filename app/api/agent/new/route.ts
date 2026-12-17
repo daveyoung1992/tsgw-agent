@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { reportCatError } from "@/tsgw/cat-monitoring";
+import { logAgentError } from "@/tsgw/cat-monitoring";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { existsSync } from "fs";
 import { randomUUID } from "crypto";
@@ -101,7 +101,7 @@ export async function POST(req: Request) {
       thinkingLevel: state.thinkingLevel,
     });
   } catch (error) {
-    reportCatError(error, { source: "agent-new", operation: commandType, status: 500 });
+    logAgentError(error, { source: "agent-new", operation: commandType, status: 500 });
     return NextResponse.json({
       error: errorMessage(error),
       ...(commandType === "prompt" && !promptAccepted

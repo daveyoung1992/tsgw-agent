@@ -5,28 +5,10 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url);
 const { AgentEventConnection } = await jiti.import("../../lib/agent-event-connection.ts");
 
-// The target is the event the SDK would send, captured in `beforeSend` and never
-// transmitted; `defaultIntegrations: []` keeps Sentry from installing process-wide
-// handlers into the test run.
-const Sentry = (await import("@sentry/nextjs")).default;
-const reportedEvents = [];
-Sentry.init({
-  dsn: "https://public@example.com/42",
-  defaultIntegrations: [],
-  tracesSampleRate: 0,
-  sendClientReports: false,
-  beforeSend(event) {
-    reportedEvents.push(event);
-    return null;
-  },
-});
-
-function takeReportedEvents() {
-  return reportedEvents.splice(0, reportedEvents.length);
-}
-
-function exceptionOf(event) {
-  return event.exception?.values?.[0];
+function captureLogs(t) {
+  const logs = [];
+  t.mock.method(console, "error", (_prefix, context, error) => logs.push({ context, error }));
+  return logs;
 }
 
 const CONNECTING = 0;
@@ -85,8 +67,8 @@ function createHarness({ readinessTimeoutMs = 100, reconnectDelayMs = 5, staleAf
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
 
-test("a ready stream that closed without an error event is reported and replaced", async () => {
-  takeReportedEvents();
+test("a ready stream that closed without an error event is logged and replaced", async (t) => {
+  const logs = captureLogs(t);
   const { connection, sources } = createHarness();
   const initial = connection.ensureConnected("session-a");
   sources[0].open();
@@ -102,15 +84,15 @@ test("a ready stream that closed without an error event is reported and replaced
   await reconnected;
   connection.close();
 
-  const [event] = takeReportedEvents();
-  assert.equal(event.tags.source, "agent-events");
-  assert.equal(event.tags.session_id, "session-a");
-  assert.equal(event.tags.reason, "closed");
-  assert.equal(exceptionOf(event).type, "AgentEventConnectionError");
+  const [event] = logs.splice(0);
+  assert.equal(event.context.source, "agent-events");
+  assert.equal(event.context.session_id, "session-a");
+  assert.equal(event.context.reason, "closed");
+  assert.equal(event.error.name, "AgentEventConnectionError");
 });
 
-test("stream failures are reported with the session and reason the connection saw", async () => {
-  takeReportedEvents();
+test("stream failures are logged with the session and reason the connection saw", async (t) => {
+  const logs = captureLogs(t);
 
   const startup = createHarness();
   const ready = startup.connection.ensureConnected("session-a");
@@ -128,18 +110,18 @@ test("stream failures are reported with the session and reason the connection sa
   await wait(10);
   dropped.connection.close();
 
-  const events = takeReportedEvents();
-  assert.deepEqual(events.map((event) => event.tags.reason), ["startup_error", "ready_timeout", "closed"]);
-  assert.deepEqual(events.map((event) => event.tags.session_id), ["session-a", "session-a", "session-a"]);
-  assert.deepEqual(events.map((event) => event.tags.source), ["agent-events", "agent-events", "agent-events"]);
-  assert.equal(exceptionOf(events[0]).type, "AgentEventConnectionError");
-  assert.equal(exceptionOf(events[0]).value, "broken config");
-  assert.equal(exceptionOf(events[1]).value, "Timed out starting the agent session. Please try again.");
-  assert.equal(exceptionOf(events[2]).value, "Failed to connect to the agent event stream. Please try again.");
+  const events = logs.splice(0);
+  assert.deepEqual(events.map((event) => event.context.reason), ["startup_error", "ready_timeout", "closed"]);
+  assert.deepEqual(events.map((event) => event.context.session_id), ["session-a", "session-a", "session-a"]);
+  assert.deepEqual(events.map((event) => event.context.source), ["agent-events", "agent-events", "agent-events"]);
+  assert.equal(events[0].error.name, "AgentEventConnectionError");
+  assert.equal(events[0].error.message, "broken config");
+  assert.equal(events[1].error.message, "Timed out starting the agent session. Please try again.");
+  assert.equal(events[2].error.message, "Failed to connect to the agent event stream. Please try again.");
 });
 
-test("a manual close, a session switch and a released page are not failures", async () => {
-  takeReportedEvents();
+test("a manual close, a session switch and a released page are not failures", async (t) => {
+  const logs = captureLogs(t);
 
   const closed = createHarness();
   const abandoned = closed.connection.ensureConnected("session-a");
@@ -156,11 +138,11 @@ test("a manual close, a session switch and a released page are not failures", as
   await next;
   switched.connection.close();
 
-  assert.deepEqual(takeReportedEvents(), []);
+  assert.deepEqual(logs.splice(0), []);
 });
 
-test("a source that cannot be created is reported as the connection's own failure", async () => {
-  takeReportedEvents();
+test("a source that cannot be created is logged as the connection's own failure", async (t) => {
+  const logs = captureLogs(t);
 
   const { connection } = createHarness({
     createSource() {
@@ -172,10 +154,10 @@ test("a source that cannot be created is reported as the connection's own failur
     (error) => error.status === "closed" && error.message === "EventSource is not available",
   );
 
-  const [event] = takeReportedEvents();
-  assert.equal(event.tags.source, "agent-events");
-  assert.equal(event.tags.session_id, "session-a");
-  assert.equal(event.tags.reason, "closed");
-  assert.equal(exceptionOf(event).type, "AgentEventConnectionError");
-  assert.equal(exceptionOf(event).value, "EventSource is not available");
+  const [event] = logs.splice(0);
+  assert.equal(event.context.source, "agent-events");
+  assert.equal(event.context.session_id, "session-a");
+  assert.equal(event.context.reason, "closed");
+  assert.equal(event.error.name, "AgentEventConnectionError");
+  assert.equal(event.error.message, "EventSource is not available");
 });

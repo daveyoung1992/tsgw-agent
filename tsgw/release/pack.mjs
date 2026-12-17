@@ -16,15 +16,15 @@ export function verifyPack(manifest, files) {
   const paths = new Set(files.map((file) => typeof file === "string" ? file : file.path));
   for (const path of [
     "package.json", "LICENSE", "README.md", "next.config.ts",
-    "bin/pi-web.js", "tsgw/release/index.js", "tsgw/cat-monitoring/next-config.mjs", "bin/prepare-terminal.js", ".next/BUILD_ID",
-    ".next/server/app/login2/page.js", "tsgw/login2/README.md", "tsgw/release/README.md", "tsgw/cat-monitoring/BUILD.md",
+    "bin/pi-web.js", "tsgw/release/index.js", "bin/prepare-terminal.js", ".next/BUILD_ID",
+    ".next/server/app/login2/page.js", "tsgw/login2/README.md", "tsgw/release/README.md",
     "public/login2/assets/emblem.webp", "public/login2/assets/pi-reference-license.txt",
     ...["permission", "password", "read", "verified", "welcome"].map((name) => `public/login2/assets/pi-${name}.mp3`),
   ]) assert.ok(paths.has(path), `Missing published file: ${path}`);
   for (const path of paths) {
     assert.doesNotMatch(path, /(^|\/)(?:\.env(?:\.|$)|\.npmrc$|\.git\/|node_modules\/|test-results\/)/, `Unsafe file: ${path}`);
     assert.doesNotMatch(path, /^\.next\/(?:dev\/|cache\/|server\/route-cache\/)/, `Stale build data: ${path}`);
-    assert.doesNotMatch(path, /\.(?:log|js\.map)$/, `Unnecessary published data: ${path}`);
+    assert.doesNotMatch(path, /\.(?:log|map)$/, `Unnecessary published data: ${path}`);
     assert.doesNotMatch(path, /\.(?:pem|key|p12|pfx)$/i, `Private key material: ${path}`);
     assert.doesNotMatch(path, /(^|\/)(?:id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|credentials(?:\.json)?|auth\.json|service[-_]account(?:[-_]key)?\.json|\.ssh|\.aws)(?:\/|$)/i, `Credential file: ${path}`);
   }

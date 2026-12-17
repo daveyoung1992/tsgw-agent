@@ -8,28 +8,10 @@ const jiti = createJiti(import.meta.url, {
 });
 const { AgentCommandError, sendAgentCommand } = await jiti.import("../../lib/agent-client.ts");
 
-// The monitoring target of these tests is the event the SDK would send, captured in
-// `beforeSend` and never transmitted. `defaultIntegrations: []` keeps Sentry from
-// installing process-wide handlers into the test run.
-const Sentry = (await import("@sentry/nextjs")).default;
-const reportedEvents = [];
-Sentry.init({
-  dsn: "https://public@example.com/42",
-  defaultIntegrations: [],
-  tracesSampleRate: 0,
-  sendClientReports: false,
-  beforeSend(event) {
-    reportedEvents.push(event);
-    return null;
-  },
-});
-
-function takeReportedEvents() {
-  return reportedEvents.splice(0, reportedEvents.length);
-}
-
-function exceptionOf(event) {
-  return event.exception?.values?.[0];
+function captureLogs(t) {
+  const logs = [];
+  t.mock.method(console, "error", (_prefix, context, error) => logs.push({ context, error }));
+  return logs;
 }
 
 function jsonResponse(body, status) {
@@ -39,12 +21,12 @@ function jsonResponse(body, status) {
   });
 }
 
-test("a failed command is reported with its operation, session and status, never its body", async (t) => {
+test("a failed command is logged with its operation, session and status, never its body", async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
-  takeReportedEvents();
+  const logs = captureLogs(t);
 
   globalThis.fetch = async () => jsonResponse({ error: "upstream exploded" }, 502);
   await assert.rejects(
@@ -52,24 +34,24 @@ test("a failed command is reported with its operation, session and status, never
     (error) => error instanceof AgentCommandError && error.status === 502,
   );
 
-  const events = takeReportedEvents();
+  const events = logs.splice(0);
   assert.equal(events.length, 1);
   const [event] = events;
-  assert.equal(event.tags.source, "agent-command");
-  assert.equal(event.tags.operation, "prompt");
-  assert.equal(event.tags.session_id, "session-id");
-  assert.equal(String(event.tags.status), "502");
-  assert.equal(exceptionOf(event).type, "AgentCommandError");
-  assert.equal(exceptionOf(event).value, "upstream exploded");
+  assert.equal(event.context.source, "agent-command");
+  assert.equal(event.context.operation, "prompt");
+  assert.equal(event.context.session_id, "session-id");
+  assert.equal(String(event.context.status), "502");
+  assert.equal(event.error.name, "AgentCommandError");
+  assert.equal(event.error.message, "upstream exploded");
   assert.equal(JSON.stringify(event).includes("SECRET PROMPT TEXT"), false);
 });
 
-test("a network failure is reported and its original rejection is kept", async (t) => {
+test("a network failure is logged and its original rejection is kept", async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
-  takeReportedEvents();
+  const logs = captureLogs(t);
 
   const transportError = new TypeError("connection reset");
   globalThis.fetch = async () => {
@@ -80,21 +62,21 @@ test("a network failure is reported and its original rejection is kept", async (
     (error) => error === transportError,
   );
 
-  const [event] = takeReportedEvents();
-  assert.equal(event.tags.source, "agent-command");
-  assert.equal(event.tags.operation, "get_state");
-  assert.equal(event.tags.session_id, "session-id");
-  assert.equal(event.tags.status, undefined);
-  assert.equal(exceptionOf(event).type, "TypeError");
-  assert.equal(exceptionOf(event).value, "connection reset");
+  const [event] = logs.splice(0);
+  assert.equal(event.context.source, "agent-command");
+  assert.equal(event.context.operation, "get_state");
+  assert.equal(event.context.session_id, "session-id");
+  assert.equal(event.context.status, undefined);
+  assert.equal(event.error.name, "TypeError");
+  assert.equal(event.error.message, "connection reset");
 });
 
-test("a 2xx reply carrying an error is reported as one", async (t) => {
+test("a 2xx reply carrying an error is logged as one", async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
-  takeReportedEvents();
+  const logs = captureLogs(t);
 
   globalThis.fetch = async () => jsonResponse({ error: "no runtime", code: "prompt_rejected", accepted: false }, 200);
   await assert.rejects(
@@ -107,18 +89,18 @@ test("a 2xx reply carrying an error is reported as one", async (t) => {
     ),
   );
 
-  const [event] = takeReportedEvents();
-  assert.equal(event.tags.operation, "prompt");
-  assert.equal(String(event.tags.status), "200");
-  assert.equal(exceptionOf(event).type, "AgentCommandError");
+  const [event] = logs.splice(0);
+  assert.equal(event.context.operation, "prompt");
+  assert.equal(String(event.context.status), "200");
+  assert.equal(event.error.name, "AgentCommandError");
 });
 
-test("a 2xx reply that is not JSON is reported while the command's answer is unchanged", async (t) => {
+test("a 2xx reply that is not JSON is logged while the command's answer is unchanged", async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
-  takeReportedEvents();
+  const logs = captureLogs(t);
 
   globalThis.fetch = async () => new Response("<html>proxy</html>", {
     status: 200,
@@ -126,36 +108,36 @@ test("a 2xx reply that is not JSON is reported while the command's answer is unc
   });
   assert.equal(await sendAgentCommand("session-id", { type: "get_state" }), undefined);
 
-  const [event] = takeReportedEvents();
-  assert.equal(event.tags.source, "agent-command");
-  assert.equal(event.tags.operation, "get_state");
-  assert.equal(String(event.tags.status), "200");
-  assert.equal(exceptionOf(event).type, "SyntaxError");
+  const [event] = logs.splice(0);
+  assert.equal(event.context.source, "agent-command");
+  assert.equal(event.context.operation, "get_state");
+  assert.equal(String(event.context.status), "200");
+  assert.equal(event.error.name, "SyntaxError");
 });
 
-test("expected refusals and clean replies are not reported", async (t) => {
+test("expected refusals and clean replies are not logged", async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
-  takeReportedEvents();
+  const logs = captureLogs(t);
 
   globalThis.fetch = async () => jsonResponse({ error: "Directory does not exist: /gone" }, 400);
   await assert.rejects(
     sendAgentCommand("session-id", { type: "prompt", message: "hello" }),
     (error) => error instanceof AgentCommandError && error.status === 400,
   );
-  // A 5xx with a body that is not JSON is reported once, as its status.
+  // A 5xx with a body that is not JSON is logged once, as its status.
   globalThis.fetch = async () => new Response("bad gateway", { status: 502 });
   await assert.rejects(
     sendAgentCommand("session-id", { type: "prompt", message: "hello" }),
     (error) => error instanceof AgentCommandError && error.status === 502,
   );
-  const failures = takeReportedEvents();
+  const failures = logs.splice(0);
   assert.equal(failures.length, 1);
-  assert.equal(String(failures[0].tags.status), "502");
+  assert.equal(String(failures[0].context.status), "502");
 
   globalThis.fetch = async () => jsonResponse({ success: true, data: { isStreaming: false } }, 200);
   assert.deepEqual(await sendAgentCommand("session-id", { type: "get_state" }), { isStreaming: false });
-  assert.deepEqual(takeReportedEvents(), []);
+  assert.deepEqual(logs.splice(0), []);
 });

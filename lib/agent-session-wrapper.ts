@@ -6,9 +6,8 @@ import { randomUUID } from "crypto";
 import { existsSync, readFileSync, statSync } from "fs";
 import { dirname } from "path";
 import { isDeepStrictEqual } from "util";
-import { AgentTracer } from "../tsgw/agent-tracing";
 import { attachGoalControl, goalDrafts } from "../tsgw/goal-control";
-import { reportCatAgentEvent } from "../tsgw/cat-monitoring";
+import { logAgentEventError } from "../tsgw/cat-monitoring";
 import { createWakeupObserver, peekWakeupRuntime } from "../tsgw/wakeups/server";
 import { validateAgentImages } from "./image-attachments";
 import { EXTENSION_REPORTED_CODE } from "./agent-client";
@@ -116,7 +115,6 @@ type ExtensionCommandContextActionsLike = {
 type WrapperMcpHost = Pick<McpHost, "prepareForPrompt" | "dispose"> & Partial<Pick<McpHost, "debugSnapshot">>;
 
 type AgentSessionWrapperOptions = {
-  agentTracing?: { parentSessionId: string; agentName: string };
   /**
    * The web plugin host on this session's event bus (ADR 0008, lib/web-plugins.ts). Absent
    * (a subagent the controller registers), the session has no cards and claims go unheard.
@@ -415,7 +413,6 @@ export class AgentSessionWrapper {
   // What went wrong as the session started, told to each stream under the same ids (the page
   // shows each once); null on a subagent's or side chat's wrapper.
   private readonly startupNotices: ExtensionUiRequest[] | null;
-  private readonly agentTracer: AgentTracer;
   private readonly goalControl?: ReturnType<typeof attachGoalControl>;
   private readonly drafts?: ReturnType<typeof goalDrafts>;
   /** A `!` command waiting on its `user_bash` handlers, before pi counts it as running. */
@@ -445,7 +442,6 @@ export class AgentSessionWrapper {
     public readonly inner: AgentSessionLike,
     options: AgentSessionWrapperOptions = {},
   ) {
-    this.agentTracer = new AgentTracer(inner, options.agentTracing);
     if (options.goalControlBus) {
       this.drafts = goalDrafts(inner);
       this.goalControl = attachGoalControl(options.goalControlBus, inner, {
@@ -746,7 +742,6 @@ export class AgentSessionWrapper {
     const observer = createWakeupObserver(this.sessionId, this.inner.sessionManager, value => peekWakeupRuntime()?.observe(value));
     const unsubscribe = this.inner.subscribe((event) => {
       observer.onEvent(event);
-      this.agentTracer.onEvent(event);
       this.lastEventType = typeof event.type === "string" ? event.type : null;
       this.lastEventAt = Date.now();
       this.ui.scheduleExtensionFrameRender();
@@ -1307,7 +1302,6 @@ export class AgentSessionWrapper {
 
   private emit(event: AgentEvent): void {
     if (event.type === "queue_update" && this.drafts?.pending) event = { ...event, ...this.mergedQueuedMessages() };
-    this.agentTracer.withScope(() => reportCatAgentEvent(event, this.sessionId), event);
     // A session_start handler that throws as the session starts is one of its startup issues, as
     // pi's TUI shows it then: every stream the page opens hears it, not only one open at that moment.
     if (event.type === "extension_error" && event.event === "session_start" && this.startupNotices && !this.extensionsBound) {
@@ -1316,6 +1310,7 @@ export class AgentSessionWrapper {
       this.notifyIssue({ type: "error", message });
       return;
     }
+    logAgentEventError(event, this.sessionId);
     // So is what an extension says with ctx.ui.notify() then: pi's TUI shows it as the session
     // opens, while no page has subscribed yet here.
     if (
@@ -2382,7 +2377,6 @@ export class AgentSessionWrapper {
     this.idleDeadlineAt = null;
     if (this.inner.isBashRunning) this.inner.abortBash();
     this.unsubscribe?.();
-    this.agentTracer.dispose();
     this.ui.cancelExtensionUi();
     this.ui.pendingUiResponses.clear();
     this.ui.pendingUiRequests.clear();

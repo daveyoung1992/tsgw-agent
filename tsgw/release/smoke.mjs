@@ -11,7 +11,6 @@ import { chromium } from "playwright";
 import { createTerminalOutput } from "./terminal-output.mjs";
 import { startPiAccess } from "../login2/login2-start.mjs";
 import { allowSmokeInstallScripts, createSmokeEnvironment } from "./smoke-environment.mjs";
-import { startCatCapture } from "./smoke-cat.mjs";
 import { assertSmokePidStopped, assertSmokeSucceeded, trackSmokeServer, verifySmokeCleanup } from "./smoke-lifecycle.mjs";
 
 const artifacts = resolve(process.argv[2] ?? "");
@@ -38,8 +37,7 @@ const timestamp = new Date().toISOString();
 writeFileSync(join(agent, "sessions", "smoke", `${sessionId}.jsonl`), `${JSON.stringify({
   type: "session", version: 3, id: sessionId, cwd: workspace, timestamp,
 })}\n`);
-const cat = await startCatCapture(fixture);
-const serverEnv = { ...env, ...cat.env, PI_WEB_PASSWORD: password,
+const serverEnv = { ...env, PI_WEB_PASSWORD: password,
   PI_WEB_HOSTNAME: "127.0.0.1", PI_WEB_ALLOWED_HOSTS: "", PI_WEB_SKIP_VERSION_CHECK: "1" };
 let server;
 let browser;
@@ -93,6 +91,9 @@ try {
     await delay(200);
   }
   assert.equal((await fetch(`${base}/api/sessions`)).status, 401);
+  // Unknown API paths must not bypass authentication or reveal the host name.
+  const retired = `${base}/api/cat-config`;
+  assert.equal((await fetch(retired, { redirect: "manual" })).status, 401);
   const redirect = await fetch(base, { redirect: "manual" });
   assert.equal(redirect.status, 307);
   assert.equal(new URL(redirect.headers.get("location"), base).pathname, "/login2");
@@ -106,7 +107,15 @@ try {
 
   browser = await chromium.launch({ headless: true, env });
   context = await browser.newContext({ locale: "zh-CN", reducedMotion: "reduce", serviceWorkers: "block" });
-  await cat.routeBrowser(context);
+  const telemetry = [];
+  await context.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/cat-config" || url.hostname === "cat.tossp.com" || /\/envelope\/?$/.test(url.pathname)) {
+      telemetry.push(url.pathname);
+      return route.abort();
+    }
+    return url.origin === base ? route.continue() : route.abort();
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(30000);
   const errors = [];
@@ -122,6 +131,7 @@ try {
   secrets.push(...cookies.map((cookie) => cookie.value));
   assert.ok(cookies.some((cookie) => cookie.name === "pi_web_session" && cookie.httpOnly));
   assert.deepEqual(await (await context.request.get(`${base}/api/web-auth`)).json(), { enabled: true, authenticated: true });
+  assert.equal((await context.request.get(retired, { maxRedirects: 0 })).status(), 404);
   const update = await (await context.request.get(`${base}/api/app-update`)).json();
   assert.equal(update.currentVersion, metadata.version, "Web build must embed this artifact's version");
   assert.deepEqual(errors, []);
@@ -166,6 +176,8 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log("✓ Installed native terminal, authenticated API and SSE command output");
+  assert.equal(telemetry.length, 0, "Unexpected telemetry request from installed browser bundle");
+  console.log("✓ Retired API protected and absent, no browser telemetry requests");
 } catch (error) {
   failures.push(error);
 } finally {
@@ -177,16 +189,12 @@ try {
   try { await lifecycle?.stop(); }
   catch (error) { failures.push(error); }
   writeFileSync(join(reports, "server.log"), redact(log), { mode: 0o600 });
-  try { cat.assertClean(); }
-  catch (error) { failures.push(error); }
-  await verifySmokeCleanup([server?.pid, ...cat.pids(), ...terminalPids].filter((pid) => pid !== undefined), port, failures);
+  await verifySmokeCleanup([server?.pid, ...terminalPids].filter((pid) => pid !== undefined), port, failures);
   try {
-    writeFileSync(join(reports, "cat.json"), JSON.stringify(cat.summary(), null, 2));
     writeFileSync(join(reports, "server-exit.json"), JSON.stringify(lifecycle?.result ?? null));
   } catch (error) {
     failures.push(error);
   } finally {
-    await cat.close();
     if (failures.length === 0) rmSync(fixture, { recursive: true, force: true });
     else console.error(`Smoke failed; preserved ${fixture} and ${reports} for inspection`);
     console.log(`Smoke reports: ${reports}`);

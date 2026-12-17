@@ -2,8 +2,8 @@
 
 The chat transcript and composer are in [chat-transcript.md](chat-transcript.md); the session sidebar, search and the new-session bar in [session-sidebar.md](session-sidebar.md).
 
-## TSGW-only CAT error monitoring
-See [CAT module rules](../../tsgw/cat-monitoring/AGENTS.md), [build/archive/backfill](../../tsgw/cat-monitoring/BUILD.md), and [server-only Agent Tracing](../../tsgw/agent-tracing/AGENTS.md).
+## TSGW runtime diagnostics
+Browser and server errors are logged locally. CAT/Sentry runtime reporting and Agent tracing are disabled. See [runtime diagnostics](../../tsgw/cat-monitoring/AGENTS.md) and [Agent tracing](../../tsgw/agent-tracing/AGENTS.md).
 
 ## AgentSession lifecycle (`lib/rpc-manager.ts`, `lib/agent-session-wrapper.ts`)
 

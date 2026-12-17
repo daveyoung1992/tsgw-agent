@@ -1,2 +1,2 @@
-export { reportCatError } from "./cat-monitoring";
-export { reportCatAgentEvent } from "./cat-agent-events";
+export { logAgentError } from "./cat-monitoring";
+export { logAgentEventError } from "./cat-agent-events";

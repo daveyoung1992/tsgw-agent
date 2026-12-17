@@ -1,4 +1,4 @@
-import { reportCatError } from "../tsgw/cat-monitoring";
+import { logAgentError } from "../tsgw/cat-monitoring";
 import {
   AGENT_EVENT_HEARTBEAT_MS,
   isEventIncludedInSnapshot,
@@ -358,7 +358,7 @@ export function createAgentEventStream(
           snapshotPublished = true;
         } catch (error) {
           if (closed) return;
-          reportCatError(error, { source: "agent-startup", session_id: sessionId });
+          logAgentError(error, { source: "agent-startup", session_id: sessionId });
           write({
             type: "startup_error",
             errorMessage: `Failed to start agent: ${errorMessage(error)}`,

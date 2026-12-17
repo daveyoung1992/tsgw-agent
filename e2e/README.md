@@ -97,20 +97,17 @@ Coverage:
   folder that exists start at once. No session is created.
 - The production assistant header keeps its height and numeric columns when streaming metrics appear, update and disappear. Static component renders cover digit boundaries with proportional and monospace fonts, without a live model. Run this check alone with `node e2e/streaming-metrics.mjs` (1280, 390 and 320px).
 
-The TSGW-only CAT regression is standalone: `node tsgw/cat-monitoring/e2e.mjs`, or
-`E2E_SERVER_MODE=start node tsgw/cat-monitoring/e2e.mjs` in a clean production-build
-checkout. It checks the fixed project DSN, the server hostname, the package release
-and the auth boundary. Browser SDK envelopes are intercepted locally by default;
-server errors are not deliberately triggered. `CAT_E2E_LIVE=1` enables live uploads
-and one server error; verify receipt and source frames through `ts_tool → cat`.
-Do not run it while CAT is upgrading. No model calls are made.
+Run the TSGW browser telemetry regression against an existing local test server with
+`E2E_BASE_URL=http://127.0.0.1:30141 node tsgw/cat-monitoring/e2e.mjs`.
+It observes an uncaught browser error locally and checks for zero CAT config or envelope requests.
+The test intercepts outbound requests and makes no model calls.
 
 Fork standalone browser entries (run from the project root, without another dev process in the same checkout):
 
 - [login2](../tsgw/login2/README.md): `node tsgw/login2/login2.mjs`.
 - [Individual notice dismissal](../tsgw/notice-dismiss/AGENTS.md): `node tsgw/notice-dismiss/e2e.mjs`.
 - [Debug dashboard](../tsgw/debug/DESIGN.md): `E2E_BASE_URL=<existing-dev-server> node tsgw/debug/e2e.mjs`; this one reuses an existing server and never starts a second one.
-- [CAT runtime and live-upload boundaries](../tsgw/cat-monitoring/AGENTS.md); [release installation smoke](../tsgw/release/README.md) is a separate clean-build workflow.
+- [CAT runtime diagnostics](../tsgw/cat-monitoring/AGENTS.md); [release installation smoke](../tsgw/release/README.md) is a separate clean-build workflow.
 
 Model prompts, live model streaming, and agent execution are outside this suite.
 Failures save a screenshot, Playwright trace, and server log under

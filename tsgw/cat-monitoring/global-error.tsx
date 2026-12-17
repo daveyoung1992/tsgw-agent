@@ -2,11 +2,11 @@
 
 import NextError from "next/error";
 import { useEffect } from "react";
-import { reportCatError } from "./cat-monitoring";
+import { logAgentError } from "./cat-monitoring";
 
 export default function GlobalError({ error }: { error: Error & { digest?: string } }) {
   useEffect(() => {
-    reportCatError(error, { source: "react-render", digest: error.digest });
+    logAgentError(error, { source: "react-render", digest: error.digest });
   }, [error]);
 
   return (

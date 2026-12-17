@@ -12,7 +12,7 @@ Object.assign(process.env, { HOME: root, USERPROFILE: root, PI_CODING_AGENT_DIR:
 const pi = await import("@earendil-works/pi-coding-agent");
 const jiti = createJiti(import.meta.url);
 const { AgentSessionWrapper, startRpcSession } = await jiti.import("../../lib/rpc-manager.ts");
-const { createTracingAgentSessionFromServices } = await jiti.import("../agent-tracing/index.ts");
+const { createAgentSessionWithRuntimeStreamAuth } = await jiti.import("../agent-tracing/sdk-runtime.ts");
 const channel = "pi-web.goal-control.v1";
 const image = { type: "image", mimeType: "image/png", data: "aGVsbG8=" };
 const settings = {
@@ -72,7 +72,7 @@ async function setup(t, { extension, mcpHost, transport = "sse", connect = true 
       }],
     },
   });
-  const { session } = await createTracingAgentSessionFromServices({ services, sessionManager: pi.SessionManager.inMemory(root),
+  const { session } = await createAgentSessionWithRuntimeStreamAuth({ services, sessionManager: pi.SessionManager.inMemory(root),
     model: services.modelRuntime.getModel("fixture", "local"), tools: [] });
   const original = session.agent.streamFunction;
   const wrapper = new AgentSessionWrapper(session, { goalControlBus: eventBus, mcpHost });
@@ -355,7 +355,6 @@ test("real Responses SSE checks each 503 retry, denies before dispatch and leave
 test("old streams and in-flight fetch closures cannot spend the next binding's permit", async (t) => {
   const { session, wrapper, control, original } = await setup(t);
   const { agent, model, sessionId } = session;
-  const traced = agent.streamFunction;
   const permits = [];
   const unbind = control.bindAttempts(() => { permits.push(1); return true; });
   const old = agent.streamFunction;
@@ -372,7 +371,7 @@ test("old streams and in-flight fetch closures cannot spend the next binding's p
   assert.equal(requests.length, 0);
   const bound = agent.streamFunction;
   const abort = wrapper.send({ type: "abort" });
-  assert.equal(agent.streamFunction, traced);
+  assert.equal(agent.streamFunction, original);
   assert.throws(() => bound(model, { messages: [] }, options), { name: "AbortError" });
   await abort;
   control.bindAttempts(() => true);

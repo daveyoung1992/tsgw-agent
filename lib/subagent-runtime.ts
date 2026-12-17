@@ -1,5 +1,6 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import {
+  createAgentSessionFromServices,
   createAgentSessionServices,
   getAgentDir,
   initTheme,
@@ -7,7 +8,7 @@ import {
   SettingsManager,
   type ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
-import { createTracingAgentSessionFromServices } from "../tsgw/agent-tracing";
+
 import type { AgentSessionLike } from "./pi-types";
 import {
   subagentNotificationText,
@@ -206,7 +207,7 @@ function turnLimitError(turnLimit: number, undelivered: readonly string[]): stri
   return `${error} These queued messages were not delivered:\n${undelivered.map((text) => `- ${text}`).join("\n")}`;
 }
 
-type TurnLimitedSession = Awaited<ReturnType<typeof createTracingAgentSessionFromServices>>["session"];
+type TurnLimitedSession = Awaited<ReturnType<typeof createAgentSessionFromServices>>["session"];
 
 /**
  * Holds a run to the profile's `max_turns` through the SDK's awaited `finishTurn` hook: one
@@ -924,7 +925,7 @@ export function createSubagentController(
         throw new Error(`Invalid subagent thinking level: ${thinking}`);
       }
       const parentModel = parent.inner.model as ReturnType<ModelRuntime["getModel"]>;
-      const { session: inner } = await createTracingAgentSessionFromServices({
+      const { session: inner } = await createAgentSessionFromServices({
         services,
         sessionManager,
         model: (callModel ?? profileModel)?.model ?? parentModel,

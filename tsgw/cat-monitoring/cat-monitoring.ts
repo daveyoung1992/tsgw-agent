@@ -1,12 +1,7 @@
-import { captureException } from "@sentry/nextjs";
-
-/** Monitoring must never change the result of an agent operation. */
-export function reportCatError(
+export function logAgentError(
   error: unknown,
-  tags: Record<string, string | number | boolean | undefined>,
+  context: Record<string, string | number | boolean | undefined>,
 ): void {
   if (error instanceof Error && error.name === "AbortError") return;
-  try {
-    captureException(error, { tags });
-  } catch { /* monitoring is best-effort */ }
+  console.error("[pi-web]", context, error);
 }

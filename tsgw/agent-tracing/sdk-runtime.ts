@@ -20,13 +20,13 @@ async function loadMarker(): Promise<Marker> {
   // Keep the SDK's own module instance and private WeakMap, not a bundled second copy.
   const sdkModule = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ url);
   if (sdkModule.AgentSession !== AgentSession || typeof sdkModule.markRuntimeStreamFunction !== "function") {
-    throw new Error("Pi SDK Agent tracing auth contract changed: expected the same AgentSession and runtime stream marker");
+    throw new Error("Pi SDK runtime stream auth contract changed: expected the same AgentSession and runtime stream marker");
   }
   return sdkModule.markRuntimeStreamFunction as Marker;
 }
 
-/** Call at the two host creation sites, before extensions bind or receive the session. */
-export async function createTracingAgentSessionFromServices(
+/** Record the SDK stream before extensions bind or receive the session. */
+export async function createAgentSessionWithRuntimeStreamAuth(
   options: Parameters<typeof createAgentSessionFromServices>[0],
 ): ReturnType<typeof createAgentSessionFromServices> {
   const mark = await (markerPromise ??= loadMarker());

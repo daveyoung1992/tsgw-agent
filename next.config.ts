@@ -1,5 +1,4 @@
 import type { NextConfig } from "next";
-import { applyCatWebpack, withCatMonitoring } from "./tsgw/cat-monitoring/next-config.mjs";
 import { readFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
@@ -35,8 +34,7 @@ const nextConfig: NextConfig = {
       "**/mdast-util-gfm-autolink-literal/lib/index.js": { loaders: [gfmAutolinkEmailLoader] },
     },
   },
-  webpack(config, { dev, isServer }) {
-    applyCatWebpack(config, { dev, isServer });
+  webpack(config) {
     config.module.rules.push({
       test: /[\\/]mdast-util-gfm-autolink-literal[\\/]lib[\\/]index\.js$/,
       loader: gfmAutolinkEmailLoader,
@@ -109,4 +107,4 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default withCatMonitoring(nextConfig, version);
+export default nextConfig;

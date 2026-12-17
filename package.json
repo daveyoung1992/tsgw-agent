@@ -33,16 +33,14 @@
     ".next",
     "!.next/cache",
     "!.next/dev",
-    "!.next/**/*.js.map",
+    "!.next/**/*.map",
     "public",
     "tsgw/wakeups/skills",
     "tsgw/session-management/skills",
     "tsgw/release/index.js",
     "tsgw/release/index.d.ts",
-    "tsgw/cat-monitoring/next-config.mjs",
     "tsgw/login2/README.md",
     "tsgw/release/README.md",
-    "tsgw/cat-monitoring/BUILD.md",
     "tsgw/cors/README.md",
     "next.config.ts",
     "package.json"
@@ -69,7 +67,6 @@
     "@earendil-works/pi-schema": "1.10.0",
     "@earendil-works/pi-telemetry": "1.10.0",
     "@earendil-works/pi-tui": "1.10.0",
-    "@sentry/nextjs": "11.9.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
     "js-yaml": "^5.2.3",
@@ -84,6 +81,7 @@
     "web-push": "^3.6.7"
   },
   "devDependencies": {
+    "@sentry/nextjs": "11.9.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/js-yaml": "^4.0.9",
     "@types/mdast": "^4.0.4",

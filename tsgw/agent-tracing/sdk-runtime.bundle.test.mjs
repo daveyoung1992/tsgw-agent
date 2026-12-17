@@ -61,7 +61,7 @@ globalThis.fetch = () => { throw new Error("Network is forbidden in the relocate
 const { AgentSession, createAgentSessionServices, ModelRuntime, SessionManager, SettingsManager } =
   await import("@earendil-works/pi-coding-agent");
 const { InMemoryCredentialStore, fauxProvider, fauxAssistantMessage } = await import("@earendil-works/pi-ai");
-const { createTracingAgentSessionFromServices, inheritRuntimeStreamAuth } = await import("./sdk-runtime.mjs");
+const { createAgentSessionWithRuntimeStreamAuth, inheritRuntimeStreamAuth } = await import("./sdk-runtime.mjs");
 const faux = fauxProvider({ tokensPerSecond: 0 });
 const runtime = await ModelRuntime.create({
   credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false,
@@ -75,7 +75,7 @@ const services = await createAgentSessionServices({
     noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
   },
 });
-const { session } = await createTracingAgentSessionFromServices({
+const { session } = await createAgentSessionWithRuntimeStreamAuth({
   services, model: faux.getModel(), sessionManager: SessionManager.inMemory(cwd), tools: [],
 });
 try {
@@ -105,9 +105,9 @@ try {
   const guardRunner = join(installedDir, "check-guard.mjs");
   await writeFile(guardRunner, `
 import assert from "node:assert/strict";
-const { createTracingAgentSessionFromServices } = await import("./sdk-runtime.mjs");
-await assert.rejects(createTracingAgentSessionFromServices({}),
-  /Pi SDK Agent tracing auth contract changed/);
+const { createAgentSessionWithRuntimeStreamAuth } = await import("./sdk-runtime.mjs");
+await assert.rejects(createAgentSessionWithRuntimeStreamAuth({}),
+  /Pi SDK runtime stream auth contract changed/);
 console.log("SDK_GUARD_OK");
 `);
   const sdkEntry = import.meta.resolve("@earendil-works/pi-coding-agent");

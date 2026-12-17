@@ -7,7 +7,7 @@
 // Call sites previously repeated the same 5-line fetch block 13× in
 // hooks/useAgentSession.ts. This helper collapses that down to one line.
 
-import { reportCatError } from "../tsgw/cat-monitoring";
+import { logAgentError } from "../tsgw/cat-monitoring";
 import { missingCwdFromBody } from "./missing-cwd";
 
 export class AgentCommandError extends Error {
@@ -69,7 +69,7 @@ export async function sendAgentCommand<T = unknown>(
       signal: options?.signal,
     });
   } catch (error) {
-    reportCatError(error, tags);
+    logAgentError(error, tags);
     throw error;
   }
 
@@ -86,7 +86,7 @@ export async function sendAgentCommand<T = unknown>(
   } catch (error) {
     // A 2xx whose body is not JSON is a broken reply, reported here; a non-2xx one
     // is reported below as its status, never twice.
-    if (res.ok) reportCatError(error, { ...tags, status: res.status });
+    if (res.ok) logAgentError(error, { ...tags, status: res.status });
   }
 
   if (!res.ok || body.error) {
@@ -98,7 +98,7 @@ export async function sendAgentCommand<T = unknown>(
       missingCwdFromBody(body) ?? undefined,
     );
     // A 4xx is a refusal the caller shows as is; a 5xx, or a 2xx carrying `error`, is a failure.
-    if (res.ok || res.status >= 500) reportCatError(error, { ...tags, status: res.status });
+    if (res.ok || res.status >= 500) logAgentError(error, { ...tags, status: res.status });
     throw error;
   }
   return body.data as T;

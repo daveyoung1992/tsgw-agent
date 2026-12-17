@@ -4,8 +4,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createJiti } from "jiti";
 import {
   Sentry, markEnvelopes, settleSpans,
-  assistantMessage, streamFunction, makeModel, attrs, spansSince,
-  agentSpans, modelSpans, toolSpans, errorEventsSince,
+  assistantMessage, streamFunction, makeModel, spansSince, errorEventsSince,
 } from "./tracer-fixture.mjs";
 
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
@@ -29,11 +28,12 @@ function host(final) {
   return { inner, wrapper, original, emit: (event) => listener(event), isDisposed: () => disposed };
 }
 
-test("wrapper traces raw nested tools with zero browsers; reconnect replay does not duplicate spans", async () => {
+test("wrapper preserves the native stream and nested tool replay without creating spans", async () => {
   const mark = markEnvelopes();
   const final = assistantMessage();
   const { inner, wrapper, original, emit, isDisposed } = host(final);
   try {
+    assert.equal(inner.agent.streamFunction, original);
     emit({ type: "agent_start" });
     const stream = inner.agent.streamFunction(makeModel(), { messages: [] }, {});
     await stream.result();
@@ -49,20 +49,15 @@ test("wrapper traces raw nested tools with zero browsers; reconnect replay does 
     emit({ type: "agent_settled", aborted: false });
     disconnect(); second();
     await settleSpans();
-    const spans = spansSince(mark);
-    assert.equal(agentSpans(spans).length, 1);
-    assert.equal(modelSpans(spans).length, 1);
-    const tools = toolSpans(spans);
-    assert.equal(tools.length, 2);
-    const outer = tools.find((span) => attrs(span)["tsgw.tool.call_id"] === "outer");
-    const nested = tools.find((span) => attrs(span)["tsgw.tool.call_id"] === "outer/1");
-    assert.equal(nested.parent_span_id, outer.span_id);
+    assert.deepEqual(spansSince(mark), []);
   } finally { wrapper.destroy(); }
   assert.equal(inner.agent.streamFunction, original);
   assert.equal(isDisposed(), true);
 });
 
-test("existing wrapper provider capture is emitted once and linked to model span without browsers", async () => {
+test("wrapper logs provider errors once without sending errors or spans", async (t) => {
+  const logs = [];
+  t.mock.method(console, "error", (_prefix, context, error) => logs.push({ context, error }));
   const mark = markEnvelopes();
   const final = assistantMessage({ stopReason: "error", errorMessage: "existing provider error" });
   const { inner, wrapper, emit } = host(final);
@@ -73,11 +68,10 @@ test("existing wrapper provider capture is emitted once and linked to model span
     emit({ type: "agent_end" });
     emit({ type: "agent_settled", aborted: false });
     await settleSpans();
-    const events = errorEventsSince(mark);
-    assert.equal(events.length, 1);
-    assert.equal(events[0].exception.values[0].value, "existing provider error");
-    const [model] = modelSpans(spansSince(mark));
-    assert.equal(events[0].contexts.trace.trace_id, model.trace_id);
-    assert.equal(events[0].contexts.trace.span_id, model.span_id);
+    assert.deepEqual(errorEventsSince(mark), []);
+    assert.deepEqual(spansSince(mark), []);
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].context.source, "provider");
+    assert.equal(logs[0].error.message, "existing provider error");
   } finally { wrapper.destroy(); }
 });

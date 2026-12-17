@@ -5,7 +5,7 @@ import { inheritRuntimeStreamAuth } from "../agent-tracing/sdk-runtime";
 
 export type BindAttempts = (permit: () => boolean) => () => void;
 
-/** Only called for an SDK session just wrapped by AgentTracer, before session_start. */
+/** Capture the SDK stream before extensions run session_start. */
 export function attemptBinding(session: AgentSession) {
   const { agent, modelRuntime, sessionId } = session;
   const original = agent.streamFunction;

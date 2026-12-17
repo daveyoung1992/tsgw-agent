@@ -64,7 +64,7 @@ export function trackSmokeServer(server, failures) {
   };
 }
 
-// Run every check, even if CAT, one PID or a prior API assertion already failed.
+// Run every check, even if one PID or a prior API assertion already failed.
 export async function verifySmokeCleanup(pids, port, failures) {
   for (const pid of new Set(pids)) {
     try { await assertSmokePidStopped(pid); }

@@ -23,7 +23,7 @@ import { AgentCommandError, agentStatusUrl, EXTENSION_REPORTED_CODE, isPromptRej
 import { createSideChat, SIDE_REFUSAL_MESSAGES } from "@/lib/side-chat-client";
 import { missingCwdFromBody } from "@/lib/missing-cwd";
 import { forkFailureMessage } from "@/lib/sidebar-actions";
-import { reportCatError } from "@/tsgw/cat-monitoring";
+import { logAgentError } from "@/tsgw/cat-monitoring";
 import {
   deleteSessionViewSnapshot,
   getSessionViewSnapshot,
@@ -953,7 +953,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             : {}),
         }),
       }).catch((error) => {
-        reportCatError(error, { source: "agent-new-request", operation: "ensure_session" });
+        logAgentError(error, { source: "agent-new-request", operation: "ensure_session" });
         throw error;
       });
       if (!res.ok) {
@@ -963,7 +963,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const message = typeof body?.error === "string" ? body.error : `HTTP ${res.status}`;
         const cwdGone = missingCwdFromBody(body);
         const error = cwdGone ? new AgentCommandError(message, res.status, undefined, undefined, cwdGone) : new Error(message);
-        if (res.status >= 500) reportCatError(error, { source: "agent-new-request", status: res.status });
+        if (res.status >= 500) logAgentError(error, { source: "agent-new-request", status: res.status });
         throw error;
       }
       const result = await res.json() as {

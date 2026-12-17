@@ -65,15 +65,11 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          tests=()
-          for module in tsgw/release tsgw/cat-monitoring; do
-            module_tests=("$module"/*.test.mjs)
-            if [ "${#module_tests[@]}" -eq 0 ]; then
-              echo "::error::$module/*.test.mjs is missing; the release helper contract needs both modules."
-              exit 1
-            fi
-            tests+=("${module_tests[@]}")
-          done
+          tests=(tsgw/release/*.test.mjs)
+          if [ "${#tests[@]}" -eq 0 ]; then
+            echo '::error::tsgw/release/*.test.mjs is missing.'
+            exit 1
+          fi
           node --test "${tests[@]}"
 
       - name: Resolve the version for this channel
@@ -110,11 +106,7 @@ jobs:
           }
           NODE
 
-      # tsgw 离线生成带 Debug ID 的原始 JS/map，不访问 CAT；标签构建行为不变。
       - name: Build
-        env:
-          SENTRY_RELEASE: ${{ github.ref == 'refs/heads/tsgw' && format('tsgw-agent@{0}', steps.version.outputs.version) || '' }}
-          CAT_DEFER_UPLOAD: ${{ github.ref == 'refs/heads/tsgw' && '1' || '' }}
         run: npm run build
 
       - name: Check the build output
@@ -128,27 +120,8 @@ jobs:
             fi
           done
 
-      - name: Archive CAT build artifacts
-        if: github.ref == 'refs/heads/tsgw'
-        run: node tsgw/cat-monitoring/cat-artifacts.mjs "$RUNNER_TEMP/tsgw-cat"
-
-      # 先保存同次构建的 JS/map，之后补传不需要重建；凭据只交给标准 S3 CLI。
-      - name: Store CAT build artifacts on S3
-        if: github.ref == 'refs/heads/tsgw'
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.CAT_S3_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CAT_S3_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: us-north-1
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          aws --endpoint-url https://s3.us-north-1.qiniucs.com s3 cp \
-            "$RUNNER_TEMP/tsgw-cat" "s3://tsoht/tsgw-agent/cat/$VERSION/" \
-            --recursive --only-show-errors
-
-      # npm 的 files 排除规则不能保证隐藏目录内的 map 都被排除；归档成功后才移除。
-      - name: Remove archived maps from the npm build
-        if: github.ref == 'refs/heads/tsgw'
+      # Next.js can emit maps for some targets. Strip them for both npm channels.
+      - name: Remove source maps before packing
         run: find .next -type f -name '*.map' -delete
 
       - name: Pack
@@ -394,69 +367,3 @@ jobs:
           package-manager-cache: false
       - name: Wait for npm and verify npmmirror
         run: node tsgw/release/mirror.mjs
-
-  # 与 publish 并行，失败保留红色 job 供单独重跑，不阻断或重发 npm。
-  cat-upload:
-    name: Backfill CAT release and source maps
-    needs: build
-    if: github.ref == 'refs/heads/tsgw'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      VERSION: ${{ needs.build.outputs.version }}
-    steps:
-      - name: Checkout the triggering commit
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-
-      - run: npm ci --ignore-scripts
-
-      - name: Restore CAT build artifacts from S3
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.CAT_S3_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CAT_S3_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: us-north-1
-        run: |
-          set -euo pipefail
-          aws --endpoint-url https://s3.us-north-1.qiniucs.com s3 cp \
-            "s3://tsoht/tsgw-agent/cat/$VERSION/" "$RUNNER_TEMP/tsgw-cat" \
-            --recursive --only-show-errors
-          cd "$RUNNER_TEMP/tsgw-cat"
-          sha256sum -c SHA256SUMS
-          mkdir "$RUNNER_TEMP/tsgw-cat-restored"
-          tar -xzf artifacts.tar.gz -C "$RUNNER_TEMP/tsgw-cat-restored"
-
-      # 只改补传 runner 的解析，保留原 Host/SNI 与 TLS 校验。
-      - name: Route CAT uploads through mctx
-        run: |
-          set -euo pipefail
-          printf '1.13.102.6 cat.tossp.com\n' | sudo tee -a /etc/hosts > /dev/null
-          remote_ip=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 20 \
-            --output /dev/null --write-out '%{remote_ip}' https://cat.tossp.com/_health/)
-          test "$remote_ip" = "1.13.102.6"
-          echo "CAT health check passed through mctx ($remote_ip)"
-
-      - name: Upload the original artifacts to CAT
-        env:
-          NODE_ENV: production
-          SENTRY_CONFIG_DIR: ${{ runner.temp }}/cat-cli
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-        run: node tsgw/cat-monitoring/cat-upload.mjs "$RUNNER_TEMP/tsgw-cat-restored"
-
-      - name: Summarize CAT backfill
-        if: always()
-        run: |
-          {
-            echo '### CAT backfill: ${{ job.status }}'
-            echo ''
-            echo 'Release: `tsgw-agent@${{ needs.build.outputs.version }}`'
-            echo 'Archive: `s3://tsoht/tsgw-agent/cat/${{ needs.build.outputs.version }}/`'
-            echo 'If failed, rerun only this job or restore this archive for backfill. Do not rebuild or republish npm.'
-          } >> "$GITHUB_STEP_SUMMARY"

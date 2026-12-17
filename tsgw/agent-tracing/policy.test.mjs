@@ -10,7 +10,7 @@ import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url);
 const { getAgentTracingOptions } = await jiti.import("./policy.ts");
-const { getCatConfig } = await jiti.import("../cat-monitoring/server.ts");
+const testConfig = { environment: "test", tracesSampleRate: 0, dataCollection: { userInfo: true } };
 const { AgentTracer } = await jiti.import("./tracer.ts");
 
 const marker = { "tsgw.agent_tracing": true };
@@ -32,7 +32,7 @@ function init() {
   const envelopes = [];
   // No fallback/default transport: SDK output can only reach this in-memory array.
   Sentry.init({
-    ...getCatConfig({ SENTRY_ENVIRONMENT: "test" }),
+    ...testConfig,
     ...getAgentTracingOptions(),
     dsn: "https://public@telemetry.invalid/10",
     tracePropagationTargets: [],
@@ -83,16 +83,12 @@ test("policy surface is only sampling, streamed lifecycle and integration select
   assert.equal(options.tracesSampler({ attributes: { ...marker, "sentry.op": "http.server" } }), 0);
   assert.equal(options.tracesSampler({ attributes: { "sentry.op": operations[0] } }), 0);
   assert.equal(options.tracesSampler({ attributes: { "tsgw.agent_tracing": "true", "sentry.op": operations[1] } }), 0);
-  const shared = getCatConfig({});
-  assert.equal(shared.tracesSampleRate, 0);
-  assert.deepEqual(shared.dataCollection, { userInfo: true });
-  assert.equal(shared.beforeSend, undefined);
 });
 
 test("integrations drop only overlapping AI/MCP auto-instrumentation and switch off automatic HTTP spans", async () => {
   init();
   try {
-    const baseline = getDefaultIntegrations(getCatConfig({}));
+    const baseline = getDefaultIntegrations(testConfig);
     const configured = getAgentTracingOptions().integrations(baseline);
     const names = configured.map(({ name }) => name);
     assert.deepEqual(baseline.filter(({ name }) => !names.includes(name)).map(({ name }) => name).sort(),
