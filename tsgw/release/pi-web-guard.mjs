@@ -53,6 +53,19 @@ export function checkArchive(bytes) {
   assert.ok(raw.includes('pi-web.goal-control.v1'), 'Goal bridge missing from the packed build');
 }
 
+// Next retains the build root in server manifests and client-reference identifiers.
+// Never rewrite the identifiers or publish a tarball from a developer checkout.
+function checkBuildLocation(tarball, e) {
+  const expected = '/home/runner/work/tsgw-agent/tsgw-agent';
+  if (e.GITHUB_ACTIONS !== 'true' || e.RUNNER_ENVIRONMENT !== 'github-hosted' || e.GITHUB_WORKSPACE !== expected) {
+    throw new Error('Publishing requires the hosted clean checkout');
+  }
+  const info = JSON.parse(execFileSync('tar', ['-xzOf', tarball, 'package/.next/required-server-files.json'], { encoding: 'utf8' }));
+  if ([info.appDir, info.config?.outputFileTracingRoot, info.config?.turbopack?.root].some((dir) => dir !== expected)) {
+    throw new Error('Refusing an archive with an unexpected build directory');
+  }
+}
+
 function checkArtifact(mode, e) {
   assert.ok(['check', 'stage', 'publish', 'verify'].includes(mode));
   assert.equal(e.GITHUB_REPOSITORY, repo);
@@ -76,6 +89,7 @@ function checkArtifact(mode, e) {
   assert.equal(metadata.tag, 'next');
   assert.equal(metadata.version, e.VERSION);
   checkArchive(bytes);
+  if (mode !== 'check' || e.GITHUB_ACTIONS === 'true') checkBuildLocation(tarball, e);
   const manifest = JSON.parse(execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8' }));
   assert.ok(Object.keys(manifest.dependencies).every((id) => !id.startsWith('@sentry/')), 'Unexpected runtime monitoring dependency');
   assert.equal(manifest.name, name);

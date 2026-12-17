@@ -5,7 +5,7 @@
 本模块集中维护 fork 的版本派生、打包校验、安装冒烟、发布工作流契约测试，以及 CLI/Web 共用的包身份和更新通道规则。发布、安装及更新的操作说明见 [README.md](README.md)。
 
 - `pi-web-npm.patch` 在隔离检出中更换发行身份。范围仅限 README、manifest、lock 根、version、pack 和 smoke。生产隐私保护始终在源码层启用。
-- `pi-web-guard.mjs` 检查仓库、预览版本、清单、文件摘要及压缩包内部的已知监控和隐私标记。构建后、安装前和发布前核对同一制品。`pi-web-guard.test.mjs` 覆盖旧版残留、版本、工作流和制品负例。禁止把个人目录、私有项目、域名或扫描字典写入公开检查规则。
+- `pi-web-guard.mjs` 检查仓库、预览版本、清单、文件摘要及压缩包内部的已知监控和隐私标记。在安装前和发布前核对同一制品及 Next 的构建根。GitHub 托管路径或 Next 元数据字段变化时先核对真实布局，避免在公开日志里输出意外路径。`pi-web-guard.test.mjs` 覆盖旧版残留、版本、工作流和制品负例。禁止把个人目录、私有项目、域名或扫描字典写入公开检查规则。
 - `version.mjs`：`deriveRelease()`、`prepareVersion()`；默认以调用者工作目录为项目根，仅 CI 赋值版本字段。
 - `mirror.mjs`：独立验收官方 npm 与国内镜像，按需发一次同步请求，并回读标签、版本和完整性。运行仅依赖 Node 和仓库 manifest。
 - `pack.mjs`：`verifyPack()`、`readPackResult()`、`packRelease()`；校验生产构建和包内容，生成原有归档与摘要。

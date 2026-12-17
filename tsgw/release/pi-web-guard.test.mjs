@@ -15,7 +15,8 @@ const pkg = '@youngwawapro/tsgw-agent';
 const repo = 'daveyoung1992/tsgw-agent';
 const version = '0.1.0-dev.2.1.g0123456789ab';
 
-function sample(t) {
+const workspace = '/home/runner/work/tsgw-agent/tsgw-agent';
+function sample(t, buildDir = workspace) {
   const dir = mkdtempSync(join(tmpdir(), 'pi-web-npm-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, 'package'));
@@ -29,6 +30,10 @@ function sample(t) {
   };
   writeFileSync(join(dir, 'package', 'package.json'), JSON.stringify(manifest));
   writeFileSync(join(dir, 'package', 'server.js'), bridge);
+  mkdirSync(join(dir, 'package', '.next'));
+  writeFileSync(join(dir, 'package', '.next', 'required-server-files.json'), JSON.stringify({
+    appDir: buildDir, config: { outputFileTracingRoot: buildDir, turbopack: { root: buildDir } },
+  }));
   const path = join(dir, 'pkg', filename);
   execFileSync('tar', ['-czf', path, 'package'], { cwd: dir, env: { ...process.env, COPYFILE_DISABLE: '1' } });
   const digest = createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -36,6 +41,7 @@ function sample(t) {
   writeFileSync(join(dir, 'pkg', 'release.json'), JSON.stringify({ filename, tag: 'next', version }));
   return {
     RUNNER_TEMP: dir, VERSION: version, EXPECTED_DIGEST: digest, GITHUB_REPOSITORY: repo,
+    GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_WORKSPACE: workspace,
     GITHUB_REF: 'refs/heads/tsgw', GITHUB_SHA: '0123456789ab' + '0'.repeat(28),
     GITHUB_RUN_NUMBER: '2', GITHUB_RUN_ATTEMPT: '1', GITHUB_EVENT_NAME: 'workflow_dispatch',
   };
@@ -105,6 +111,18 @@ test('staging accepts only the original CI archive, correct identity and confirm
     { GITHUB_SHA: 'a'.repeat(40) }, { GITHUB_RUN_ATTEMPT: '2' }, { EXPECTED_DIGEST: '0'.repeat(64) },
     { GITHUB_EVENT_NAME: 'push' }]) {
     await assert.rejects(guard('stage', { ...env, ...change }, noNetwork), { code: 'ERR_ASSERTION' });
+  }
+});
+
+test('the local check cannot promote local build roots to staging or trusted publishing', async (t) => {
+  const local = sample(t, '/tmp/local-build');
+  await guard('check', { ...local, GITHUB_ACTIONS: undefined }, noNetwork);
+  for (const mode of ['check', 'stage', 'publish', 'verify']) {
+    await assert.rejects(guard(mode, local, noNetwork), /unexpected build directory/);
+  }
+  const env = sample(t);
+  for (const change of [{ GITHUB_ACTIONS: undefined }, { RUNNER_ENVIRONMENT: 'self-hosted' }, { GITHUB_WORKSPACE: '/tmp/other' }]) {
+    await assert.rejects(guard('stage', { ...env, ...change }, noNetwork), /hosted clean checkout/);
   }
 });
 
