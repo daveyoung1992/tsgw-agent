@@ -17,7 +17,7 @@ assert.deepEqual(pkg.pi.extensions, ['./index.js']);
 assert(!pkg.scripts && !pkg.private && !pkg.dependencies && !pkg.optionalDependencies);
 assert.equal(env.GITHUB_REF, 'refs/heads/pi-router');
 assert.equal(env.GITHUB_REPOSITORY, 'daveyoung1992/tsgw-agent');
-assert.ok(['check', 'publish', 'stage'].includes(mode));
+assert.ok(['check', 'publish', 'verify'].includes(mode));
 const dir = join(env.RUNNER_TEMP,'packed');
 const filename = 'youngwawapro-pi-agent-router-' + version + '.tgz';
 const tarball = join(dir, filename);
@@ -34,37 +34,42 @@ for (const f of pkg.files) {
   assert(actual.equals(readFileSync(f)), 'Packed content mismatch');
   if (f.startsWith('src/')) assert(!/https?:\/\/(?!localhost|127[.]0[.]0[.]1)|\/Users\/|\/home\/|[a-zA-Z0-9_-]{34}_[a-zA-Z0-9_-]{34}/.test(actual.toString()), 'Unexpected runtime configuration');
 }
-if (mode !== 'check') {
-  assert.equal(env.GITHUB_RUN_ATTEMPT,'1');
-  assert.equal(env.EXPECTED_DIGEST, digest);
-  const response = await fetch(registry+name.replace('/','%2f'),{redirect:'error',signal:AbortSignal.timeout(15000),headers:{'cache-control':'no-cache'}});
-  if (mode === 'stage') {
-    // Before approval the packument can return 404 while the placeholder is visible.
-    assert.equal(version, '0.13.2');
-    assert([200,404].includes(response.status));
-    const placeholder = await fetch(registry+name+'/latest',{redirect:'error',signal:AbortSignal.timeout(15000)});
-    assert.equal(placeholder.status,200);
-    const metadata = await placeholder.json();
-    assert.equal(metadata.name,name);
-    assert.equal(metadata.version,'0.0.0-stage');
-    assert(metadata.maintainers.some(person=>person.name==='youngwawapro'));
-    if (response.status===200) {
-      const npm = await response.json();
-      assert.equal(npm.name,name);
-      assert.deepEqual(Object.keys(npm.versions),['0.0.0-stage']);
-      assert(!npm['dist-tags'].next);
+async function readRegistry() {
+  const response = await fetch(registry + name.replace('/', '%2f'), {
+    redirect: 'error', signal: AbortSignal.timeout(15000), headers: { 'cache-control': 'no-cache' },
+  });
+  assert.equal(response.status, 200, 'Registry response unavailable');
+  const metadata = await response.json();
+  assert.equal(metadata.name, name);
+  assert(metadata.maintainers.some(person => person.name === 'youngwawapro'));
+  return metadata;
+}
+
+if (mode !== 'check') assert.equal(env.EXPECTED_DIGEST, digest);
+if (mode === 'publish') {
+  assert.equal(env.GITHUB_RUN_ATTEMPT, '1');
+  const npm = await readRegistry();
+  assert(!npm.versions[version], 'This version already exists');
+  const current = npm['dist-tags'].next;
+  assert(npm.versions[current] && /^\d+[.]\d+[.]\d+$/.test(current));
+  const a = version.split('.').map(BigInt), b = current.split('.').map(BigInt);
+  const first = a.findIndex((n, i) => n !== b[i]);
+  assert(first >= 0 && a[first] > b[first], 'Refusing a rollback');
+}
+if (mode === 'verify') {
+  assert.equal(env.VERSION, version);
+  const sri = 'sha512-' + createHash('sha512').update(archive).digest('base64');
+  for (let attempt = 1; attempt <= 40; attempt++) {
+    const npm = await readRegistry();
+    const item = npm.versions[version];
+    if (item) {
+      assert.equal(item.dist.integrity, sri, 'Registry archive differs from the original artifact');
+      assert.equal(item.dist.tarball, registry + name + '/-/pi-agent-router-' + version + '.tgz');
+      assert.equal(item._npmUser?.trustedPublisher?.id, 'github', 'Expected an OIDC publication');
+      if (npm['dist-tags']?.next === version) break;
     }
-  } else {
-    assert.equal(response.status,200);
-    const npm = await response.json();
-    assert.equal(npm.name,name);
-    assert(npm.maintainers.some(person=>person.name==='youngwawapro'));
-    assert(!npm.versions[version]);
-    const current = npm['dist-tags'].next;
-    assert(npm.versions[current] && /^\d+[.]\d+[.]\d+$/.test(current));
-    const a = version.split('.').map(BigInt), b = current.split('.').map(BigInt);
-    const first = a.findIndex((n,i)=>n!==b[i]);
-    assert(first>=0 && a[first]>b[first],'Refusing a rollback');
+    if (attempt === 40) throw Error('Publication unconfirmed. Check npm and rerun only verify.');
+    await new Promise(resolve => setTimeout(resolve, 30_000));
   }
 }
 appendFileSync(env.GITHUB_OUTPUT, 'digest='+digest+'\ntarball='+tarball+'\nversion='+version+'\n');

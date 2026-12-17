@@ -46,18 +46,17 @@ jobs:
       github.run_attempt == '1' && github.repository == 'daveyoung1992/tsgw-agent' &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
       github.ref == 'refs/heads/pi-router' &&
-      (github.event.head_commit.message == 'release: stage router preview [npm-stage]' ||
-       github.event.head_commit.message == 'release: publish router preview [npm-next]')
+      github.event.head_commit.message == 'release: publish router preview [npm-next]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      publish_attempted: ${{ steps.publish.outputs.attempted }}
     environment: npm
     permissions:
       contents: read
       id-token: write
     env:
       EXPECTED_DIGEST: ${{ needs.build.outputs.digest }}
-      MODE: >-
-        ${{ github.event.head_commit.message == 'release: stage router preview [npm-stage]' && 'stage' || 'publish' }}
       NPM_CONFIG_FETCH_RETRIES: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -81,25 +80,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(npm --version)" = 11.21.1
-          node .github/package-check.mjs "$MODE"
+          node .github/package-check.mjs publish
           test "$(gh api --hostname github.com repos/daveyoung1992/tsgw-agent/commits/pi-router --jq .sha)" = "$GITHUB_SHA"
-      - name: First release only, stage for owner approval
-        if: env.MODE == 'stage'
-        working-directory: ${{ runner.temp }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
-          NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/router-stage.npmrc
-          TARBALL: ${{ steps.guard.outputs.tarball }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$NODE_AUTH_TOKEN" ]]; then echo '::error::A temporary staging credential is required for the first release.'; exit 1; fi
-          umask 077
-          trap 'rm -f "$NPM_CONFIG_USERCONFIG"' EXIT
-          printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
-          test "$(npm whoami --registry=https://registry.npmjs.org/)" = youngwawapro
-          npm stage publish "$TARBALL" --ignore-scripts --access public --tag next --registry=https://registry.npmjs.org/ --provenance
       - name: Publish next using GitHub OIDC
-        if: env.MODE == 'publish'
+        id: publish
         env:
           TARBALL: ${{ steps.guard.outputs.tarball }}
         run: |
@@ -108,4 +92,30 @@ jobs:
           test ! -e .npmrc
           export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/oidc-only.npmrc"
           : > "$NPM_CONFIG_USERCONFIG"
+          echo 'attempted=true' >> "$GITHUB_OUTPUT"
           npm publish "$TARBALL" --ignore-scripts --access public --tag next --registry=https://registry.npmjs.org/ --provenance
+
+  verify:
+    needs: [build, release]
+    if: ${{ !cancelled() && needs.release.outputs.publish_attempted == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      EXPECTED_DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: router-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/packed
+      - name: Verify the original archive against the public npm registry
+        run: node .github/package-check.mjs verify
