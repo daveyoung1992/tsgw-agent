@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { gzipSync } from 'node:zlib';
+import { load } from 'js-yaml';
+import { checkArchive, guard } from './pi-web-guard.mjs';
+
+const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
+const bridge = 'pi-web.goal-control.v1';
+const pkg = '@youngwawapro/tsgw-agent';
+const repo = 'daveyoung1992/tsgw-agent';
+const version = '0.1.0-dev.2.1.g0123456789ab';
+
+function sample(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-web-npm-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'package'));
+  mkdirSync(join(dir, 'pkg'));
+  const filename = 'youngwawapro-tsgw-agent-' + version + '.tgz';
+  const manifest = {
+    name: pkg, version, license: 'MIT', dependencies: {},
+    repository: { url: 'git+https://github.com/' + repo + '.git' },
+    bin: { 'tsgw-agent': 'bin/pi-web.js' },
+    publishConfig: { access: 'public', registry: 'https://registry.npmjs.org/' },
+  };
+  writeFileSync(join(dir, 'package', 'package.json'), JSON.stringify(manifest));
+  writeFileSync(join(dir, 'package', 'server.js'), bridge);
+  const path = join(dir, 'pkg', filename);
+  execFileSync('tar', ['-czf', path, 'package'], { cwd: dir, env: { ...process.env, COPYFILE_DISABLE: '1' } });
+  const digest = createHash('sha256').update(readFileSync(path)).digest('hex');
+  writeFileSync(join(dir, 'pkg', 'SHA256SUMS'), digest + '  ' + filename + '\n');
+  writeFileSync(join(dir, 'pkg', 'release.json'), JSON.stringify({ filename, tag: 'next', version }));
+  return {
+    RUNNER_TEMP: dir, VERSION: version, EXPECTED_DIGEST: digest, GITHUB_REPOSITORY: repo,
+    GITHUB_REF: 'refs/heads/tsgw', GITHUB_SHA: '0123456789ab' + '0'.repeat(28),
+    GITHUB_RUN_NUMBER: '2', GITHUB_RUN_ATTEMPT: '1', GITHUB_EVENT_NAME: 'workflow_dispatch',
+  };
+}
+
+const noNetwork = () => assert.fail('unexpected registry request');
+function registry(status, doc) {
+  return async (url) => {
+    assert.equal(url, 'https://registry.npmjs.org/' + pkg.replace('/', '%2f'));
+    return { status, json: () => doc };
+  };
+}
+
+test('scoped release inspects the archive before smoke and uses only its reviewed digest', () => {
+  const raw = read('../../.github/workflows/pi-web-npm.yml');
+  const wf = load(raw);
+  assert.equal(wf.on.workflow_dispatch.inputs.mode.default, 'check');
+  assert.doesNotMatch(raw, /CAT_|SENTRY_|AWS_(?:ACCESS_KEY_ID|SECRET_ACCESS_KEY)|cat-upload|s3:\/\//i);
+  assert.doesNotMatch(JSON.stringify(wf.jobs.build), /secrets\.|id-token/);
+  const chain = ['npm run build', "-name '*.map' -delete", 'release/pack.mjs', 'pi-web-guard.mjs check',
+    'release/smoke.mjs', 'sha256sum', 'actions/upload-artifact'];
+  let pos = -1;
+  for (const start of chain) {
+    assert.ok(raw.indexOf(start) > pos, start);
+    pos = raw.indexOf(start);
+  }
+  assert.equal(wf.jobs.release.environment, 'npm');
+  assert.equal(wf.jobs.release.permissions['id-token'], 'write');
+  assert.equal(wf.jobs.release.env.EXPECTED_DIGEST, '${{ needs.build.outputs.digest }}');
+  for (const job of Object.values(wf.jobs)) for (const step of job.steps) {
+    if (step.uses) assert.match(step.uses, /^actions\/[a-z-]+@[0-9a-f]{40}$/);
+    if (step.run && process.platform !== 'win32') execFileSync('bash', ['-n'], { input: step.run });
+    if (JSON.stringify(step).includes('secrets.')) {
+      assert.match(step.if, /inputs.mode == 'stage'/);
+      assert.match(step.run, /npm stage publish/);
+    }
+  }
+  const patch = read('pi-web-npm.patch');
+  assert.doesNotMatch(patch, /cat-monitoring|cat-config|sentry|cat\.tossp\.com/i);
+  assert.deepEqual([...patch.matchAll(/^--- a\/(.+)$/gm)].map(([, name]) => name).sort(), [
+    'README.md', 'package-lock.json', 'package.json', 'tsgw/release/pack.mjs',
+    'tsgw/release/smoke.mjs', 'tsgw/release/version.mjs',
+  ]);
+});
+
+test('scoped package blocks dormant telemetry, a retired route, private paths and missing controls', () => {
+  for (const value of ['dsn:"",tunnel:"https://cat.tossp.com/e"', '/api/cat-config', 'tsgw.agent_tracing',
+    '/Users/' + 'fixture/Code', 'SENTRY_AUTH_TOKEN', 'package/tsgw/cat-monitoring/next-config.mjs']) {
+    assert.throws(() => checkArchive(gzipSync(bridge + value)), /Refusing archive/);
+  }
+  assert.throws(() => checkArchive(gzipSync('unrelated build')), /Goal bridge/);
+  const manifest = JSON.parse(read('../../package.json'));
+  assert.ok(manifest.devDependencies['@sentry/nextjs']);
+  assert.equal(manifest.dependencies['@sentry/nextjs'], undefined);
+  const lock = JSON.parse(read('../../package-lock.json'));
+  for (const [name, entry] of Object.entries(lock.packages)) {
+    if (name.includes('node_modules/@sentry/')) assert.equal(entry.dev, true, name);
+  }
+});
+
+test('staging accepts only the original CI archive, correct identity and confirmed absence', async (t) => {
+  const env = sample(t);
+  assert.equal((await guard('check', env, noNetwork)).digest, env.EXPECTED_DIGEST);
+  await guard('stage', env, registry(404));
+  for (const status of [200, 403, 429, 503]) await assert.rejects(guard('stage', env, registry(status)), /Only initialize/);
+  for (const change of [{ GITHUB_REPOSITORY: 'other/fixture' }, { GITHUB_REF: 'refs/heads/other' },
+    { GITHUB_SHA: 'a'.repeat(40) }, { GITHUB_RUN_ATTEMPT: '2' }, { EXPECTED_DIGEST: '0'.repeat(64) },
+    { GITHUB_EVENT_NAME: 'push' }]) {
+    await assert.rejects(guard('stage', { ...env, ...change }, noNetwork), { code: 'ERR_ASSERTION' });
+  }
+});
+
+test('trusted publishing needs a prior approved preview and validates registry integrity', async (t) => {
+  const env = sample(t);
+  const { integrity } = await guard('check', env, noNetwork);
+  const doc = (tag) => ({ name: pkg, maintainers: [{ name: 'youngwawapro' }],
+    'dist-tags': { next: tag }, versions: { [tag]: { dist: { integrity } } } });
+  const prev = doc('0.1.0-dev.1.2.g1234567890ab');
+  await guard('publish', env, registry(200, prev));
+  for (const record of [doc(version), doc('0.0.0-stage'), doc('0.1.0-dev.3.1.g1234567890ab'),
+    { ...prev, maintainers: [] }, { ...prev, 'dist-tags': {} }]) {
+    await assert.rejects(guard('publish', env, registry(200, record)), { code: 'ERR_ASSERTION' });
+  }
+  await guard('verify', env, registry(200, doc(version)));
+  const mismatch = doc(version);
+  mismatch.versions[version].dist.integrity = 'mismatch';
+  await assert.rejects(guard('verify', env, registry(200, mismatch)), /integrity differs/);
+});

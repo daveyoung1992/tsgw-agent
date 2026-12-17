@@ -1,0 +1,159 @@
+name: Pi Web npm next
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'check builds locally on the runner. stage creates a public npm placeholder. publish updates next.'
+        type: choice
+        required: true
+        default: check
+        options: [check, stage, publish]
+  push:
+    branches: [tsgw]
+
+permissions:
+  contents: read
+concurrency:
+  group: pi-web-npm-next
+  cancel-in-progress: false
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'daveyoung1992/tsgw-agent' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/tsgw' &&
+      (github.event_name == 'workflow_dispatch' || vars.PI_WEB_NPM_AUTO_NEXT == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.prepare.outputs.version }}
+      digest: ${{ steps.check.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check the source and the Goal bridge before packaging
+        run: |
+          set -euo pipefail
+          test -f tsgw/goal-control/goal-control.test.mjs
+          grep -Fq 'pi-web.goal-control.v1' tsgw/goal-control/index.ts
+          npm ci --include=dev --no-audit --no-fund --registry=https://registry.npmjs.org/ --replace-registry-host=always
+          npm run lint
+          node_modules/.bin/tsc --noEmit
+          npm test
+          node --test tsgw/release/*.test.mjs
+          git diff --exit-code
+      - id: prepare
+        name: Apply the scoped distribution identity in this clean checkout
+        run: |
+          set -euo pipefail
+          git apply --check tsgw/release/pi-web-npm.patch
+          git apply tsgw/release/pi-web-npm.patch
+          node tsgw/release/version.mjs
+          node tsgw/release/pi-web-guard.mjs identity
+      - name: Build and inspect the scoped release
+        id: check
+        env:
+          VERSION: ${{ steps.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          npm run build
+          find .next -type f -name '*.map' -delete
+          node tsgw/release/pack.mjs "$RUNNER_TEMP/pkg"
+          node tsgw/release/pi-web-guard.mjs check
+      - name: Test the inspected tarball and confirm its digest
+        env:
+          ARCHIVE_DIGEST: ${{ steps.check.outputs.digest }}
+        run: |
+          set -euo pipefail
+          node_modules/.bin/playwright install --with-deps chromium
+          node tsgw/release/smoke.mjs "$RUNNER_TEMP/pkg"
+          files=("$RUNNER_TEMP/pkg"/*.tgz)
+          test "${#files[@]}" = 1
+          test "$(sha256sum "${files[0]}" | cut -d' ' -f1)" = "$ARCHIVE_DIGEST"
+      - if: github.event_name == 'push' || inputs.mode == 'stage' || inputs.mode == 'publish'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pi-web-next-${{ steps.prepare.outputs.version }}
+          path: ${{ runner.temp }}/pkg
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: build
+    if: >-
+      github.repository == 'daveyoung1992/tsgw-agent' && github.ref == 'refs/heads/tsgw' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      ((github.event_name == 'push' && vars.PI_WEB_NPM_AUTO_NEXT == 'true') ||
+       (github.event_name == 'workflow_dispatch' && (inputs.mode == 'stage' || inputs.mode == 'publish')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      EXPECTED_DIGEST: ${{ needs.build.outputs.digest }}
+      MODE: ${{ github.event_name == 'push' && 'publish' || inputs.mode }}
+      NPM_CONFIG_FETCH_RETRIES: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pi-web-next-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/pkg
+      - name: Install a pinned npm CLI
+        working-directory: ${{ runner.temp }}
+        run: npm install --global npm@11.21.1 --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+      - id: guard
+        name: Verify the exact tested bytes and channel, then check branch head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(npm --version)" = 11.21.1
+          node tsgw/release/pi-web-guard.mjs "$MODE"
+          test "$(gh api --hostname github.com repos/daveyoung1992/tsgw-agent/commits/tsgw --jq .sha)" = "$GITHUB_SHA"
+      - name: One-time staging with a temporary npm credential
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'stage'
+        working-directory: ${{ runner.temp }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
+          NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/stage.npmrc
+          TARBALL: ${{ steps.guard.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$NODE_AUTH_TOKEN"
+          trap 'rm -f "$NPM_CONFIG_USERCONFIG"' EXIT
+          printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
+          test "$(npm whoami --registry=https://registry.npmjs.org/)" = youngwawapro
+          npm stage publish "$TARBALL" --ignore-scripts --access public --tag next --registry=https://registry.npmjs.org/ --provenance
+          echo 'Approve this staged package on npmjs.com with 2FA. Remove and revoke NPM_STAGE_TOKEN.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish next using the configured GitHub OIDC identity
+        if: env.MODE == 'publish'
+        env:
+          TARBALL: ${{ steps.guard.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          test ! -f .npmrc
+          npm publish "$TARBALL" --ignore-scripts --access public --tag next --registry=https://registry.npmjs.org/ --provenance
+      - name: Read back the published integrity without republishing
+        if: env.MODE == 'publish'
+        run: node tsgw/release/pi-web-guard.mjs verify

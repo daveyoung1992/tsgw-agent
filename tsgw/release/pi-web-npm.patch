@@ -1,0 +1,110 @@
+--- a/README.md
++++ b/README.md
+@@ -1,12 +1,8 @@
+ # Pi Web
+
+-> **TSGW fork** — independently maintained as `tsgw-agent`.
+-> Install stable: `npm install -g tsgw-agent@latest`, then run `tsgw-agent`.
+-> Preview channel: `npx tsgw-agent@next`. Previews do not replace `latest`.
+-> Default login: [/login2](./tsgw/login2/README.md); `/login` remains available as the classic fallback.
+-> See [TSGW releases](./tsgw/release/README.md) for publishing and [fork modules](./tsgw/AGENTS.md) for implementation and maintenance rules.
+-> The upstream documentation below retains its original package and command names;
+-> for this fork use `tsgw-agent` as both the package and command name.
++> **Independent build** of [tossp/tsgw-agent](https://github.com/tossp/tsgw-agent) with a per-session Goal control bridge. See [the fork](https://github.com/daveyoung1992/tsgw-agent).
++> Install with `npm install -g @youngwawapro/tsgw-agent@next` and run `tsgw-agent`. The upstream CAT connection is disabled in this build.
++> The upstream documentation below retains its original package and command names.
+
+ [中文文档](./docs/README.zh-CN.md) | [日本語](./docs/README.ja.md) | [Русский](./docs/README.ru.md)
+
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,11 +1,11 @@
+ {
+-  "name": "tsgw-agent",
++  "name": "@youngwawapro/tsgw-agent",
+   "version": "0.1.0",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+-      "name": "tsgw-agent",
++      "name": "@youngwawapro/tsgw-agent",
+       "version": "0.1.0",
+       "hasInstallScript": true,
+       "license": "MIT",
+--- a/package.json
++++ b/package.json
+@@ -1,14 +1,14 @@
+ {
+-  "name": "tsgw-agent",
++  "name": "@youngwawapro/tsgw-agent",
+   "version": "0.1.0",
+-  "description": "TSGW fork of Pi Web: a browser UI for the pi coding agent",
+-  "homepage": "https://github.com/tossp/tsgw-agent#readme",
++  "description": "Independent Pi Web build with the Goal session control bridge",
++  "homepage": "https://github.com/daveyoung1992/tsgw-agent#readme",
+   "repository": {
+     "type": "git",
+-    "url": "git+https://github.com/tossp/tsgw-agent.git"
++    "url": "git+https://github.com/daveyoung1992/tsgw-agent.git"
+   },
+   "bugs": {
+-    "url": "https://github.com/tossp/tsgw-agent/issues"
++    "url": "https://github.com/daveyoung1992/tsgw-agent/issues"
+   },
+   "license": "MIT",
+   "engines": {
+--- a/tsgw/release/pack.mjs
++++ b/tsgw/release/pack.mjs
+@@ -7,10 +7,10 @@
+ import { getReleaseChannel, isReleaseVersion } from "./index.js";
+
+ export function verifyPack(manifest, files) {
+-  assert.equal(manifest.name, "tsgw-agent");
++  assert.equal(manifest.name, "@youngwawapro/tsgw-agent");
+   assert.ok(isReleaseVersion(manifest.version), "Invalid package version");
+   assert.deepEqual(manifest.bin, { "tsgw-agent": "bin/pi-web.js" });
+-  assert.equal(manifest.repository.url, "git+https://github.com/tossp/tsgw-agent.git");
++  assert.equal(manifest.repository.url, "git+https://github.com/daveyoung1992/tsgw-agent.git");
+   assert.equal(manifest.publishConfig.access, "public");
+   assert.equal(manifest.publishConfig.registry, "https://registry.npmjs.org/");
+   const paths = new Set(files.map((file) => typeof file === "string" ? file : file.path));
+@@ -54,7 +54,7 @@
+   const metadata = verifyPack(manifest, preview.files);
+   const packed = readPackResult(npm("pack", "--json", "--ignore-scripts", "--pack-destination", out));
+   verifyPack(manifest, packed.files);
+-  assert.equal(packed.filename, `tsgw-agent-${manifest.version}.tgz`);
++  assert.equal(packed.filename, `youngwawapro-tsgw-agent-${manifest.version}.tgz`);
+   const tarball = resolve(out, packed.filename);
+   const digest = createHash("sha256").update(readFileSync(tarball)).digest("hex");
+   writeFileSync(resolve(out, "SHA256SUMS"), `${digest}  ${packed.filename}\n`);
+--- a/tsgw/release/smoke.mjs
++++ b/tsgw/release/smoke.mjs
+@@ -62,9 +62,9 @@
+     "--registry", "https://registry.npmjs.org/", "--no-audit", "--no-fund"], {
+     env, stdio: "inherit", timeout: 180000,
+   });
+-  const installed = join(prefix, process.platform === "win32" ? "node_modules" : "lib/node_modules", "tsgw-agent");
++  const installed = join(prefix, process.platform === "win32" ? "node_modules" : "lib/node_modules", "@youngwawapro", "tsgw-agent");
+   const pkg = JSON.parse(readFileSync(join(installed, "package.json"), "utf8"));
+-  assert.equal(pkg.name, "tsgw-agent");
++  assert.equal(pkg.name, "@youngwawapro/tsgw-agent");
+   assert.equal(pkg.version, metadata.version);
+   const cli = join(prefix, process.platform === "win32" ? "tsgw-agent.cmd" : "bin/tsgw-agent");
+   assert.equal(execFileSync(cli, ["--version"], { env, encoding: "utf8" }).trim(), metadata.version);
+--- a/tsgw/release/version.mjs
++++ b/tsgw/release/version.mjs
+@@ -19,10 +19,11 @@
+ }
+
+ export function prepareVersion(root = process.cwd(), env = process.env) {
+-  assert.equal(env.GITHUB_REPOSITORY, "tossp/tsgw-agent", "Releases are restricted to the fork");
++  assert.equal(env.GITHUB_REPOSITORY, "daveyoung1992/tsgw-agent");
++  assert.equal(env.GITHUB_REF, "refs/heads/tsgw");
+   const manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
+   const lock = JSON.parse(readFileSync(resolve(root, "package-lock.json"), "utf8"));
+-  assert.equal(manifest.name, "tsgw-agent");
++  assert.equal(manifest.name, "@youngwawapro/tsgw-agent");
+   assert.equal(lock.name, manifest.name);
+   assert.equal(lock.version, manifest.version);
+   assert.equal(lock.packages[""].version, manifest.version);

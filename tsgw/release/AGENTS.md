@@ -4,6 +4,8 @@
 
 本模块集中维护 fork 的版本派生、打包校验、安装冒烟、发布工作流契约测试，以及 CLI/Web 共用的包身份和更新通道规则。发布、安装及更新的操作说明见 [README.md](README.md)。
 
+- `pi-web-npm.patch` 在隔离检出中更换发行身份。范围仅限 README、manifest、lock 根、version、pack 和 smoke。生产隐私保护始终在源码层启用。
+- `pi-web-guard.mjs` 检查仓库、预览版本、清单、文件摘要及压缩包内部的已知监控和隐私标记。构建后、安装前和发布前核对同一制品。`pi-web-guard.test.mjs` 覆盖旧版残留、版本、工作流和制品负例。禁止把个人目录、私有项目、域名或扫描字典写入公开检查规则。
 - `version.mjs`：`deriveRelease()`、`prepareVersion()`；默认以调用者工作目录为项目根，仅 CI 赋值版本字段。
 - `mirror.mjs`：独立验收官方 npm 与国内镜像，按需发一次同步请求，并回读标签、版本和完整性。运行仅依赖 Node 和仓库 manifest。
 - `pack.mjs`：`verifyPack()`、`readPackResult()`、`packRelease()`；校验生产构建和包内容，生成原有归档与摘要。
@@ -27,6 +29,7 @@
 | `lib/pi-web-options.test.mjs`：helper require | 测试跟随新路径，保留命令名断言 |
 | `.github/workflows/tsgw-npm.yml` 的发布测试、版本、构建、打包及冒烟步骤 | `Release helper tests` 显式运行 `tsgw/release/*.test.mjs`。两通道共用构建，打包前清理 `.next` 中的 source map |
 | `.github/workflows/tsgw-npm.yml`：`publish.outputs.published` 和 `mirror` job | 仅成功执行发布才启动镜像验收。独立 job 使用只读仓库权限，等待传播期间释放 npm 发布并发组 |
+| `.github/workflows/pi-web-npm.yml` | 独立作用域的预览构建和一次性暂存。应用补丁后检查清单和锁文件。不得向构建、测试和打包步骤提供发布凭据。先检查压缩包，再安装测试。审批后的日常发布使用可信发布者。 |
 | `.github/workflows/pi-web-npm-check.yml` | 独立的 fork 认证检查。仅仓库所有者在 `tsgw` 手动触发或更新此文件时运行。无检出、制品或发布权限请求，只向 npm 官方身份接口发送 GET，不打印身份、凭据和响应。 |
 | `.github/workflows/tsgw-npm-bootstrap.yml`：版本公式注释 | 仅修正文档性源码路径，初始化与认证行为不变 |
 | `package.json` 的 `files` 和 `scripts.test` | 包内保留原始运行时文件与发布文档，排除 `.next` 下的 source map。`npm test` 通过 `tsgw/**/*.test.mjs` 发现所有模块测试 |
