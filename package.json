@@ -40,6 +40,7 @@
     "toolkit-testing",
     "toolkit-codemode"
   ],
+  "toolkitProfileRenderer": "src/core/agents.js",
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*"
@@ -109,6 +110,7 @@
     "src/core/context.js",
     "src/core/discussion-controller.js",
     "src/core/discussion-exchange.js",
+    "src/core/discussion-input.js",
     "src/core/discussion-issues.js",
     "src/core/discussion-member.js",
     "src/core/discussion-room.js",

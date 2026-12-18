@@ -1,7 +1,8 @@
 // A model can reproduce a registered roster. It cannot create a room or authorize a new action.
 import { isDeepStrictEqual } from 'node:util';
 import { randomBytes } from 'node:crypto';
-import { command, meetingInput, Room } from './discussion-room.js';
+import { meetingInput } from './discussion-input.js';
+import { command, Room } from './discussion-room.js';
 import { oneLine, showIssues } from './discussion-issues.js';
 
 const notification = 'pi-web:subagent-notification';
