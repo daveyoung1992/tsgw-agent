@@ -1,12 +1,13 @@
 // A model can reproduce a registered roster. It cannot create a room or authorize a new action.
 import { isDeepStrictEqual } from 'node:util';
 import { randomBytes } from 'node:crypto';
-import { command, Room } from './discussion-room.js';
+import { command, meetingInput, Room } from './discussion-room.js';
 import { oneLine, showIssues } from './discussion-issues.js';
 
 const notification = 'pi-web:subagent-notification';
 export const packetPrefix = '讨论主持清单（仅本次响应有效）\n';
 const help = [
+  '也可以直接输入“组织多个 Agent 讨论升级方案”。',
   '/discuss start [--members 2|3|4] [--mode brainstorm|challenge] [--distinct] [--rounds 1|2] 议题',
   '默认三名只读成员，独立发言后最多交流一次。会调用模型。--distinct 要求成员家族互异。',
   '/discuss status  ·  /discuss view B  ·  /discuss ask B 问题  ·  /discuss note A,C 条件',
@@ -169,11 +170,12 @@ export function mountDiscussion(pi, { journal, compatible, optionsFor, team, ver
   });
   pi.on('session_tree', invalidate);
   pi.on('session_shutdown', invalidate);
-  const wake = op => pi.sendMessage({ customType: controlType,
-    content: `主持本次讨论，执行 ${op}。依本次清单操作。`, details: { id: room.id }, display: false },
+  const wake = (op, request) => pi.sendMessage({ customType: controlType,
+    content: request ?? `主持本次讨论，执行 ${op}。依本次清单操作。`, details: { id: room.id }, display: !!request },
   { triggerTurn: true, deliverAs: 'steer' });
 
-  async function start(cmd, ctx) {
+  async function start(cmd, ctx, request) {
+    if (!compatible(ctx)) throw Error('请检查 Pi Web 原生工具、只读角色及 v2 选模设置');
     const idle = () => ctx.isIdle() && !ctx.hasPendingMessages();
     if (room?.unresolved) throw Error('上场存在未确认成员，请核对原会话，使用 /discuss stop 或 /discuss dismiss');
     if (planning || (room && (!room.done || room.busy)) || !idle()) throw Error('上一项任务尚未结束');
@@ -195,8 +197,22 @@ export function mountDiscussion(pi, { journal, compatible, optionsFor, team, ver
     summarized = false;
     if (save() === false) throw Error(room.reason);
     notify(ctx, status(room.snapshot()));
-    wake('start');
+    wake('start', request);
   }
+
+  pi.on('input', async (event, ctx) => {
+    try {
+      const line = meetingInput(event);
+      if (!line) return;
+      // Native children may also receive their task as RPC input.
+      if (ctx.sessionManager.getEntries().some(e => e.type === 'custom' && e.customType === 'pi-web:subagent')) return;
+      await start(command(line), ctx, event.text);
+    } catch (error) {
+      notify(ctx, error.message, 'warning');
+    }
+    // A failed meeting request must not fall through to ordinary delegation.
+    return { action: 'handled' };
+  });
 
   pi.registerCommand('discuss', {
     description: '主持只读多模型讨论。/discuss help 查看发起、插话和议题命令。',
@@ -215,10 +231,7 @@ export function mountDiscussion(pi, { journal, compatible, optionsFor, team, ver
           invalidate();
           return notify(ctx, '已撤销尚未派发的讨论');
         }
-        if (cmd.op === 'start') {
-          if (!compatible(ctx)) throw Error('请检查 Pi Web 原生工具、只读角色及 v2 选模设置');
-          return await start(cmd, ctx);
-        }
+        if (cmd.op === 'start') return await start(cmd, ctx);
         if (!live) throw Error('当前没有可操作的讨论');
         if (cmd.op === 'dismiss') {
           if (room.busy || !room.unresolved || !room.done) throw Error('仅能解除已暂停且状态未知的登记');
@@ -332,7 +345,10 @@ export function mountDiscussion(pi, { journal, compatible, optionsFor, team, ver
         if (message.stopReason !== 'stop' || !text.trim()) {
           room.summaryState = 'failed';
           save();
-          notify(ctx, '未收到完整总结。可用 /discuss summary 单独重试。', 'warning');
+          const overflow = /context[_ ](?:length|window)|too many tokens|prompt is too long|上下文.{0,8}(?:超|不足)/i.test(message.errorMessage ?? '');
+          notify(ctx, overflow
+            ? '总结超出模型上下文。已接纳的发言仍可用 /discuss view A 等命令查看。'
+            : '未收到完整总结。可用 /discuss summary 单独重试。', 'warning');
           return;
         }
         summarized = true;

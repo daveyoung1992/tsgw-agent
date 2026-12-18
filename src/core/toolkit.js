@@ -85,7 +85,7 @@ export function registerToolkit(pi, options, routerFile) {
     if (!options.modules.orchestration || !pi.getActiveTools().includes('Agent')) return;
     if (state(ctx) !== 'compatible') return;
     const list = event.systemPromptOptions.skills ?? [];
-    if (owned(list, coreName) === 'package') event.systemPromptOptions.sections.toolkit_orchestration = orchestrationGuide(list.map(s => s.name));
+    if (owned(list, coreName) === 'package') event.systemPromptOptions.sections.toolkit_orchestration = orchestrationGuide(list.map(s => s.name), options.modules.router && options.modules.discussion);
   });
   pi.registerCommand('toolkit-skills', {
     description: '查看套件技能来源和未启用原因',

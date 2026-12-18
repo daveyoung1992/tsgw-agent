@@ -1,14 +1,13 @@
 const roles = new Set(['plan', 'investigate', 'review', 'research']);
 const kinds = new Set(['idea', 'combination', 'counterexample', 'correction', 'none']);
-const textLimits = { idea: 400, question: 400, evidence: 600 };
-const fields = [...Object.keys(textLimits), 'kind', 'refs'];
+const textFields = ['idea', 'question', 'evidence'];
+const fields = [...textFields, 'kind', 'refs'];
 const maxRefs = 26;
-const maxReportLength = 10_000;
 const outputFormat = [
   '只输出一行 JSON，仅含下列必填字段。无可用增量时填 none，idea、evidence 和 refs 留空，仍可填写 question。',
   '{"idea":"","question":"","evidence":"","kind":"none","refs":[]}',
-  `kind 可选 ${[...kinds].join('、')}。idea 和 question 各限 ${textLimits.idea} 字，evidence 限 ${textLimits.evidence} 字。`,
-  '只写可共享短文，勿写模型名、会话 ID 或私有原文。未核实的说法标为待核实，勿写成已验证事实。',
+  `kind 可选 ${[...kinds].join('、')}。idea 和 question 各建议 400 字以内，evidence 建议 600 字以内。必要时可充分展开。`,
+  '只写可共享内容，勿写模型名、会话 ID 或私有原文。未核实的说法标为待核实，勿写成已验证事实。',
 ].join('\n');
 
 function isSeatId(id) {
@@ -20,10 +19,8 @@ function reportError(report) {
       Reflect.ownKeys(report).length !== fields.length || !fields.every(field => Object.hasOwn(report, field))) {
     return '报告必须且只能包含 idea、question、evidence、kind 和 refs';
   }
-  for (const [field, limit] of Object.entries(textLimits)) {
-    if (typeof report[field] !== 'string' || report[field].length > limit) {
-      return `报告的 ${field} 必须是长度不超过 ${limit} 的字符串`;
-    }
+  for (const field of textFields) {
+    if (typeof report[field] !== 'string') return `报告的 ${field} 必须是字符串`;
   }
   if (!kinds.has(report.kind)) return '报告的 kind 无效';
   if (!Array.isArray(report.refs) || report.refs.length > maxRefs) return '报告的 refs 必须是编号数组';
@@ -87,7 +84,7 @@ export function secondPrompt(mode, seat, reports) {
 
   return [
     mode === 'brainstorm'
-      ? '次轮自由组合短创意，可结合自己的首轮想法。说明新增结果，主动质疑共同假设，也可提出漏掉的问题。'
+      ? '次轮自由组合创意，可结合自己的首轮想法。说明新增结果，主动质疑共同假设，也可提出漏掉的问题。'
       : '次轮只看未解题，独立给出可复核的预测、反例或查证依据，也可质疑共同假设。',
     'refs 只填实际引用的首轮席位编号。组合至少引用两个不同编号，可同时引用自己首轮和他人。',
     outputFormat,
@@ -98,8 +95,8 @@ export function secondPrompt(mode, seat, reports) {
 }
 
 export function parseReport(text) {
-  if (typeof text !== 'string' || text.length > maxReportLength || /[\r\n\u2028\u2029]/.test(text)) {
-    throw new Error('报告必须是长度受限的单行 JSON');
+  if (typeof text !== 'string' || /[\r\n\u2028\u2029]/.test(text)) {
+    throw new Error('报告必须是单行 JSON');
   }
   let report;
   try {
