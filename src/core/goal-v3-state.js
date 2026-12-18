@@ -243,7 +243,7 @@ export function reviseV3(g, cmd, now = Date.now()) {
   }
   if (action === 'pause') return change('pause', { status: 'paused', reason: '用户暂停', review: null });
   if (action === 'update') {
-    return change('updated', {
+    const next = change('updated', {
       ...options,
       objective: checkedText(objective, 4000),
       contentRevision: g.contentRevision + 1,
@@ -257,6 +257,8 @@ export function reviseV3(g, cmd, now = Date.now()) {
       result: '',
       evidence: '',
     });
+    delete next.workflow;
+    return next;
   }
   if (action !== 'resume' || g.status === 'active') throw Error('仅可恢复暂停、阻塞或预算受限的目标。');
   if (g.pendingActions.length) throw Error('请先核查待确认动作，再恢复目标。');

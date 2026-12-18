@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { registerGoal, summary as legacySummary } from './goal.js';
 import { checkedText, snapshot, startBudget, ENTRY, revise } from './goal-state.js';
 import { V3, limitsOf, parse, readBranch, reviseV3 } from './goal-v3-state.js';
-import { prompt, stopText, summary } from './goal-v3-policy.js';
+import { prompt, stopText, summary, workflowGoal } from './goal-v3-policy.js';
 import { validateChecks, assess } from './goal-v3-evidence.js';
 import { createGoalHost } from './goal-v3-host.js';
 import { installGoalLifecycle } from './goal-v3-lifecycle.js';
@@ -55,6 +55,11 @@ export function registerGoalV3(pi, options = {}) {
     intent,
     confirmation;
   const offered = new Set();
+  function discardIntent() {
+    const pending = intent;
+    intent = undefined;
+    pending?.cancel?.();
+  }
   function releaseOffered() {
     if (!offered.size) return;
     const keep = pi.getActiveTools().filter((t) => !offered.has(t));
@@ -143,7 +148,7 @@ export function registerGoalV3(pi, options = {}) {
     }
     return true;
   }
-  function begin(ctx, g, natural = false) {
+  function begin(ctx, g, natural = false, reserved) {
     if (!enabled(ctx)) throw Error('当前宿主不能执行新版目标。');
     const host = resolve(ctx);
     if (live || host.stopping || (!natural && !ctx.isIdle()) || ctx.hasPendingMessages())
@@ -179,9 +184,10 @@ export function registerGoalV3(pi, options = {}) {
     try {
       r.anchor = branch(ctx).at(-1)?.id;
       r.release.push(host.enter?.());
-      if (host.measured) {
+      if (host.measured || reserved) {
+        const bind = reserved ?? ((permit) => host.bindAttempts(permit));
         r.release.push(
-          host.bindAttempts(() => {
+          bind(() => {
             try {
               if (!open(r, ctx) || r.final || r.candidate || host.activeInput?.()) return false;
               if (r.goal.attempts >= r.goal.turns || r.goal.requests >= r.goal.turns) {
@@ -385,7 +391,8 @@ export function registerGoalV3(pi, options = {}) {
     }
   }
   function restore(_, ctx) {
-    intent = confirmation = undefined;
+    discardIntent();
+    confirmation = undefined;
     releaseOffered();
     const r = live;
     if (r) {
@@ -412,6 +419,7 @@ export function registerGoalV3(pi, options = {}) {
     }
   }
   async function command(args, ctx, legacy) {
+    if (intent?.workflow) discardIntent();
     try {
       if (child(ctx) || collision) throw Error('仅允许无冲突的父会话管理目标。');
       const cmd = parse(args);
@@ -536,7 +544,7 @@ export function registerGoalV3(pi, options = {}) {
         if (def.name === 'get_goal') return details(s.selected);
         if (def.name === 'create_goal' && enabled(ctx)) {
           if (!intent?.allowed || intent.id !== id || unfinished(s.selected) || live)
-            throw Error('须由用户显式创建。');
+            throw Error('当前请求未授权这次创建，或已有未完成目标。请先用 get_goal 核对。');
           const options = { budget: input.token_budget };
           const next = newGoal(ctx, { action: 'start', objective: input.objective, options });
           intent = undefined;
@@ -576,7 +584,8 @@ export function registerGoalV3(pi, options = {}) {
   pi.on('session_tree', restore);
   pi.on('session_shutdown', (_, ctx) => {
     const r = live;
-    intent = confirmation = undefined;
+    discardIntent();
+    confirmation = undefined;
     if (r) {
       r.revoked = true;
       r.detached = true;
@@ -588,7 +597,7 @@ export function registerGoalV3(pi, options = {}) {
     }
   });
   pi.on('input', (e, ctx) => {
-    intent = undefined;
+    discardIntent();
     if (e.source === 'extension' || child(ctx) || collision) return;
     if (stopText(e.text)) {
       confirmation = undefined;
@@ -598,12 +607,81 @@ export function registerGoalV3(pi, options = {}) {
       }
       return;
     }
-    if (!live && enabled(ctx) && !e.streamingBehavior && explicit(e.text.trim().split('\n')[0])) {
-      const s = read(ctx);
-      if (!s.conflict && !unfinished(s.selected)) intent = { allowed: true };
+    if (live || !enabled(ctx) || e.streamingBehavior || !['interactive', 'rpc'].includes(e.source)) return;
+    const direct = explicit(e.text.trim().split('\n')[0]);
+    const workflow =
+      !direct &&
+      workflowGoal(
+        e.text,
+        new Set(
+          pi
+            .getCommands()
+            .filter((c) => c.source === 'skill')
+            .map((c) => c.name.slice('skill:'.length)),
+        ),
+      );
+    if (!direct && !workflow) return;
+    const s = read(ctx);
+    if (s.conflict || unfinished(s.selected)) {
+      notify(
+        ctx,
+        s.conflict ? conflictText(s) : '已有未完成目标，未替换或恢复。请核对 /goal status。',
+        'warning',
+      );
+      return;
     }
+    const host = resolve(ctx);
+    const pending = {
+      allowed: direct,
+      workflow,
+      text: e.text,
+      session: ctx.sessionManager.getSessionId(),
+      epoch: host.stopEpoch?.(),
+    };
+    // Pi Web can bind the transport only while idle. Do not authorize a send
+    // or write a goal before the SDK has accepted this specific user prompt.
+    if (workflow && host.measured) {
+      let permit;
+      const release = host.bindAttempts(() => permit?.() === true);
+      pending.cancel = release;
+      pending.bind = (check) => {
+        permit = check;
+        pending.cancel = undefined;
+        return release;
+      };
+    }
+    intent = pending;
   });
   pi.on('before_agent_start', (e, ctx) => {
+    // Use the original message once, after preflight and before the first model request.
+    if (intent) {
+      const request = intent;
+      if (
+        e.messageType !== 'user' ||
+        e.prompt !== request.text ||
+        live ||
+        child(ctx) ||
+        collision ||
+        request.session !== ctx.sessionManager.getSessionId() ||
+        request.epoch !== resolve(ctx).stopEpoch?.()
+      ) {
+        discardIntent();
+        return;
+      }
+      if (request.workflow) {
+        try {
+          const s = read(ctx);
+          if (s.conflict || unfinished(s.selected)) throw Error('请先核对 /goal status。');
+          const goal = newGoal(ctx, { action: 'start', objective: request.text, options: {} });
+          begin(ctx, { ...goal, workflow: request.workflow }, true, request.bind);
+        } catch (error) {
+          notify(ctx, '未能启动工作流 Goal。' + error.message, 'warning');
+          return;
+        } finally {
+          discardIntent();
+        }
+      }
+    }
     if (open(live, ctx)) e.systemPromptOptions.sections.toolkit_goal = prompt(live.goal);
     else if (intent?.allowed) {
       const selected = e.systemPromptOptions.selectedTools;
@@ -633,7 +711,7 @@ export function registerGoalV3(pi, options = {}) {
       return { block: true, terminate: true, reason: '必须单独直接创建目标。' };
   });
   pi.on('agent_settled', () => {
-    intent = undefined;
+    discardIntent();
     releaseOffered();
   });
   pi.registerTool({
