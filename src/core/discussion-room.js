@@ -41,12 +41,19 @@ export function command(line) {
     else if (flag === '--rounds' && /^[12]$/.test(args[0])) rounds = Number(args.shift());
     else throw Error('讨论参数无效');
   }
-  const topic = body(args.join(' '), 800);
+  return startSpec({ topic: args.join(' '), members: count, mode, distinct, rounds });
+}
+
+// Tool input is data, never a command line or additional flags.
+export function startSpec({ topic, members: count = 3, mode = 'brainstorm', distinct = false, rounds = 2 }) {
+  if (typeof topic !== 'string' || ![2,3,4].includes(count) || ![1,2].includes(rounds) ||
+      !['brainstorm','challenge'].includes(mode) || typeof distinct !== 'boolean') throw Error('讨论参数无效');
+  topic = body(topic.trim().replace(/\s+/gu, ' '), 800);
   const seats = roles.slice(0, count).map(([role, focus], i) => {
     const seat = { id: 'ABCD'[i], role, focus };
     return { ...seat, description: `独立发言 ${seat.id}`, prompt: firstPrompt(topic, seat) };
   });
-  return { op, mode, topic, seats, distinct, rounds };
+  return { op: 'start', mode, topic, seats, distinct, rounds };
 }
 
 // Ignore the host's status prefix and only accept structured member statements. A steer can

@@ -15,9 +15,17 @@ const incomplete = /^(?:的|和|与|跟|vs\b(?!\s+code\b)|并发表|并(?!发|�
 const sequence = /^(?:后(?!端|台|续|备|果|期|缀)|时(?:[，,]|会|有|能|要|如何|怎么|是否|为什么))/;
 const aboutMeeting = /^(?:大概|通常|一般|预计)?(?:会不会|会有|会用|会选|有什么|能不能|需要|要多久|要多少|在哪里|怎么|如何(?:开始|启动|发起|调用|配置|登记)|失败了|没有响应|没反应)/;
 
-export function meetingInput(event) {
+// Only the live parent's direct text can authorize a model turn. Semantic intent
+// belongs to the model. These vetoes also apply to the single-line shortcut.
+export function directInput(event) {
   if (!['interactive','rpc'].includes(event.source) || event.streamingBehavior || event.images?.length ||
-      typeof event.text !== 'string') return;
+      typeof event.text !== 'string') return false;
+  const text = event.text.trim();
+  return !!text && !optOut.test(text) && !/^(?:>|```|“|「|"|请解释|举例|示例)|只是示例|仅作示例|不要开会|禁止开会|\b(?:do not|don't) (?:start|convene|call)\b/i.test(text);
+}
+
+export function meetingInput(event) {
+  if (!directInput(event)) return;
   const line = event.text.trim();
   if (/[\r\n\u2028\u2029]/.test(line) || optOut.test(line) || meta.test(line)) return;
   const request = line.replace(polite, '');
@@ -41,6 +49,9 @@ export function meetingInput(event) {
   }
   if (incomplete.test(topic) || sequence.test(topic) || aboutMeeting.test(topic)) return;
   topic = topic.replace(/^[，,：:]\s*/, '').replace(about, '$1').trim();
-  if (!topic || /^[。！!？?]+$/.test(topic) || topic.startsWith('--')) throw Error('请提供明确议题，例如 /discuss start 评审升级方案');
+  // Let the parent resolve references and condense long material before dispatch.
+  if (topic.length > 800 || /这个|那个|刚才|前面|上述|上面|之前|刚刚|你[的这那]|上文|刚提|该方案|本方案|此方案|然后|再给我/.test(topic)) return;
+  if (!topic || /^[。！!？?]+$/.test(topic)) return;
+  if (topic.startsWith('--')) throw Error('请提供明确议题和约束。');
   return `start${flags} ${topic}`;
 }
