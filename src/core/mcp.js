@@ -7,7 +7,38 @@ const adapters = {
   'magpie-web': { httpOnly: true, unattended: ['web_search', 'web_fetch'] },
   'magpie-image': { httpOnly: true, unattended: [] },
   'magpie-vision': { httpOnly: true, unattended: [] },
-  notion: { oauthHost: 'mcp.notion.com', unattended: ['notion-search', 'notion-fetch'] },
+  notion: { oauthHost: 'mcp.notion.com', maxTools: 96, unattended: [
+    'notion-calendar-list-calendar-resources',
+    'notion-calendar-list-calendars',
+    'notion-calendar-list-contacts',
+    'notion-calendar-list-coworkers-events',
+    'notion-calendar-list-events',
+    'notion-download-attachment',
+    'notion-download-skill',
+    'notion-fetch',
+    'notion-get-async-task',
+    'notion-get-comments',
+    'notion-get-context',
+    'notion-get-enabled-skills',
+    'notion-get-file-content',
+    'notion-get-file-download-urls',
+    'notion-get-groups',
+    'notion-get-self',
+    'notion-get-setup-guide',
+    'notion-get-sidebar-tabs',
+    'notion-get-suggested-edit',
+    'notion-get-teams',
+    'notion-get-tool-access',
+    'notion-get-users',
+    'notion-get-version-changes',
+    'notion-list-page-backlinks',
+    'notion-list-pages',
+    'notion-memory-search',
+    'notion-query-data-sources',
+    'notion-query-meeting-notes',
+    'notion-search',
+    'notion-view-version',
+  ] },
   docmost: { serial: true, unattended: ['page_list', 'page_info', 'search'] },
   plane: { unattended: ['list_projects', 'list_work_items', 'retrieve_work_item'] },
   gitlab: { unattended: ['list_projects', 'get_project', 'get_file_contents'] },
@@ -54,7 +85,7 @@ function prepareServer(namespace, entry, policy) {
   const tools = Object.entries(entry.tools);
   const validTool = policy.oauthHost ? /^notion-[a-z0-9]+(?:-[a-z0-9]+)*$/ : /^[A-Za-z0-9_]+$/;
   const prefix = `${namespace}__`;
-  if (!tools.length || tools.length > 32 || tools.some(([tool, exposure]) =>
+  if (!tools.length || tools.length > (policy.maxTools ?? 32) || tools.some(([tool, exposure]) =>
     !validTool.test(tool) || Object.hasOwn(Object.prototype, tool) ||
     prefix.length + tool.length > 64 || !['direct', 'codemode'].includes(exposure))) return { status: 'invalid' };
   const config = {
@@ -198,10 +229,17 @@ export function registerMcp(pi, agentDir, getPackageDir) {
       try {
         const preview = JSON.stringify(event.input ?? {}, (key, value) =>
           /token|secret|password|passphrase|authorization|cookie|api.?key/i.test(key) ? '[redacted]' : value, 2);
-        if (preview.length > 4000) return { block: true, reason: 'MCP arguments exceed the confirmation display limit.' };
+        const notion = Boolean(server.policy.oauthHost);
+        if (preview.length > (notion ? 100_000 : 4000)) {
+          return { block: true, reason: 'MCP arguments exceed the confirmation display limit. Split the operation.' };
+        }
+        // Prevent page bodies rendering links or images in the Markdown dialog.
+        const content = notion ? ['~~~json', preview, '~~~'].join('\n') : preview;
+        const warning = notion && (hints?.destructiveHint || /-(delete|cancel|restore|move)-/.test(tool))
+          ? '可能覆盖、移除或恢复已有内容，请核对目标和影响范围。' : '';
         const route = event.parentToolCallId ? '间接调用' : '直接调用';
         const approved = await ctx.ui.confirm(`允许 ${server.name}/${tool}？`,
-          `${route}。请核对本次操作参数。\n${preview}`, { signal: ctx.signal, timeout: 60_000 });
+          `${route}。${warning}请核对本次操作参数。\n\n${content}`, { signal: ctx.signal, timeout: notion ? 180_000 : 60_000 });
         if (approved !== true || closed || ctx.signal?.aborted || registered.get(namespace) !== server) return denied;
       } catch { return denied; }
     }

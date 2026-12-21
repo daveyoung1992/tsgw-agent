@@ -1,6 +1,6 @@
 {
   "name": "@youngwawapro/pi-agent-router",
-  "version": "0.15.1",
+  "version": "0.15.2",
   "type": "module",
   "description": "Shared Pi skills, orchestration, diagnostics and optional subagent model routing",
   "keywords": [
