@@ -1,11 +1,13 @@
 import { accessSync, closeSync, constants, fstatSync, openSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { createMcpAuth } from './mcp-auth.js';
 
 // Reviewed operations are an upper bound on unattended calls, not a default exposure list.
 const adapters = {
   'magpie-web': { httpOnly: true, unattended: ['web_search', 'web_fetch'] },
   'magpie-image': { httpOnly: true, unattended: [] },
   'magpie-vision': { httpOnly: true, unattended: [] },
+  notion: { oauthHost: 'mcp.notion.com', unattended: ['notion-search', 'notion-fetch'] },
   docmost: { serial: true, unattended: ['page_list', 'page_info', 'search'] },
   plane: { unattended: ['list_projects', 'list_work_items', 'retrieve_work_item'] },
   gitlab: { unattended: ['list_projects', 'get_project', 'get_file_contents'] },
@@ -50,14 +52,22 @@ function prepareServer(namespace, entry, policy) {
   const timeout = entry.timeout ?? 30;
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > 60 || !object(entry.tools)) return { status: 'invalid' };
   const tools = Object.entries(entry.tools);
+  const validTool = policy.oauthHost ? /^notion-[a-z0-9]+(?:-[a-z0-9]+)*$/ : /^[A-Za-z0-9_]+$/;
   const prefix = `${namespace}__`;
   if (!tools.length || tools.length > 32 || tools.some(([tool, exposure]) =>
-    !/^[A-Za-z0-9_]+$/.test(tool) || Object.hasOwn(Object.prototype, tool) ||
+    !validTool.test(tool) || Object.hasOwn(Object.prototype, tool) ||
     prefix.length + tool.length > 64 || !['direct', 'codemode'].includes(exposure))) return { status: 'invalid' };
   const config = {
     enabled: true, timeout, exposure: 'hidden', toolExposure: Object.fromEntries([['*', 'hidden'], ...tools]),
   };
-  if (entry.transport === 'http' && onlyKeys(entry, [...base, 'url', 'bearerEnv'])) {
+  if (policy.oauthHost) {
+    // Pi handles OAuth when the endpoint challenges a request without credentials.
+    const url = typeof entry.url === 'string' && URL.canParse(entry.url) ? new URL(entry.url) : undefined;
+    if (entry.transport !== 'http' || !url || url.href !== entry.url || url.protocol !== 'https:' ||
+        url.host !== policy.oauthHost || url.username || url.password || url.href !== url.origin + '/mcp' ||
+        !onlyKeys(entry, [...base, 'url'])) return { status: 'invalid' };
+    config.url = entry.url;
+  } else if (entry.transport === 'http' && onlyKeys(entry, [...base, 'url', 'bearerEnv'])) {
     const url = typeof entry.url === 'string' && URL.canParse(entry.url) ? new URL(entry.url) : undefined;
     if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
         typeof entry.bearerEnv !== 'string' || !envName.test(entry.bearerEnv)) return { status: 'invalid' };
@@ -80,10 +90,10 @@ function prepareServer(namespace, entry, policy) {
     Object.assign(config, { command: entry.command, cwd: entry.cwd, args,
       env: Object.fromEntries(Object.entries(env).map(([key, ref]) => [key, `\${${ref}}`])) });
   } else return { status: 'invalid' };
-  return { status: 'ready', config, tools: new Set(tools.map(([tool]) => tool)) };
+  return { status: 'ready', config, tools: new Map(tools.map(([tool]) => [normalized(tool), tool])) };
 }
 
-export function registerMcp(pi, agentDir) {
+export function registerMcp(pi, agentDir, getPackageDir) {
   const requested = readConfig(join(agentDir, 'pi-toolkit-mcp.json'), 'services', true);
   const entries = Object.entries(requested.entries ?? {});
   const names = entries.map(([name]) => name);
@@ -96,6 +106,7 @@ export function registerMcp(pi, agentDir) {
   const status = [];
   let user;
   let project;
+  const auth = createMcpAuth(pi, registered, agentDir, getPackageDir);
   let docmostCall;
   let closed = true;
 
@@ -126,7 +137,7 @@ export function registerMcp(pi, agentDir) {
           state = 'host-unsupported';
           if (native) {
             // Install the gate before a registration becomes visible to Pi.
-            registered.set(namespace, { name, policy, tools: result.tools });
+            registered.set(namespace, { name, policy, tools: result.tools, config: result.config });
             try {
               pi.registerMcpServer(name, result.config);
               state = 'registered';
@@ -143,6 +154,7 @@ export function registerMcp(pi, agentDir) {
 
   pi.on('session_shutdown', () => {
     closed = true;
+    auth.cancel();
     for (const { name } of registered.values()) pi.unregisterMcpServer(name);
     registered.clear();
     docmostCall = undefined;
@@ -173,8 +185,8 @@ export function registerMcp(pi, agentDir) {
     const server = registered.get(namespace);
     if (!server) return;
     const prefix = `${namespace}__`;
-    const tool = event.toolName.slice(prefix.length);
-    if (!event.toolName.startsWith(prefix) || !server.tools.has(tool)) {
+    const tool = server.tools.get(event.toolName.slice(prefix.length));
+    if (!event.toolName.startsWith(prefix) || !tool) {
       return { block: true, reason: 'MCP tool is outside the configured allowlist.' };
     }
 
@@ -200,12 +212,14 @@ export function registerMcp(pi, agentDir) {
   });
 
   pi.registerCommand('toolkit-mcp', {
-    description: '查看脱敏的套件 MCP 配置与注册状态',
-    handler: async (_args, ctx) => {
+    description: '查看 MCP 状态，或 login / logout / test / reconnect <服务名>',
+    handler: async (args, ctx) => {
+      if (args.trim()) return auth.command(args.trim(), ctx);
       const lines = [
         `pi-toolkit-mcp.json ${configured} · 用户清单 ${user?.status ?? 'pending'} · 项目清单 ${project?.status ?? 'pending'}`,
         ...status,
-        '仅配置和注册诊断。认证、只读查询和写入保护实测均未执行。',
+        ...await auth.status(),
+        '注册和凭证状态不代表连接可用。用 /toolkit-mcp test <服务名> 检查 OAuth 服务。',
       ];
       ctx.ui.notify(lines.join('\n'), 'info');
     },

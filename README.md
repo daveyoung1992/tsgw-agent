@@ -16,6 +16,7 @@ Restart Pi or run `/reload`. Use `/toolkit` for extension status and `/toolkit-s
 
 Pi's default user configuration directory is `~/.pi/agent/`.
 
+- For a configured Notion adapter, use `/toolkit-mcp login <name>` to sign in, `test` to check discovery, `reconnect` to refresh tools and `logout` to clear local authorization. Paste redirects only into the dedicated dialog. These commands require the Node Pi MCP runtime (tested with Pi 1.10.0).
 - Set toolkit options in `pi-toolkit.json` in that directory. Start with `{"schemaVersion": 1}`.
 - Configure optional routing in `agent-router.json` in the same directory. Choose models available in your Pi host and use `/agent-router` to check routing status.
 - For optional Magpie telemetry, set `MAGPIE_BASE_URL` to your gateway's HTTPS base URL ending in `/v1`. Supply MAGPIE_GATEWAY_KEY through the service environment. Without a configured endpoint no gateway requests are made. Optional policy fields include preferences.longContext, preferences.vision and parallelToolProvider.
