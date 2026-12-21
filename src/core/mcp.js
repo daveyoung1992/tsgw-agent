@@ -76,6 +76,53 @@ function localPath(value) {
   return typeof value === 'string' && isAbsolute(value) && !/[\u0000-\u001f\u007f]/.test(value);
 }
 
+// An explicit user setting can authorize these specific Notion writes only.
+// A future tool never inherits approval from its name or its annotations.
+const notionWrites = new Set([
+  'notion-calendar-create-events',
+  'notion-calendar-update-events',
+  'notion-complete-mcp-setup',
+  'notion-convert-page-to-skill',
+  'notion-convert-to-meetings-database',
+  'notion-create-attachment',
+  'notion-create-comment',
+  'notion-create-database',
+  'notion-create-file-upload',
+  'notion-create-folder',
+  'notion-create-meeting-note',
+  'notion-create-pages',
+  'notion-create-suggested-edit',
+  'notion-create-view',
+  'notion-duplicate-page',
+  'notion-link-meeting-note-to-calendar-event',
+  'notion-move-pages',
+  'notion-resolve-suggested-edit',
+  'notion-restore-pages',
+  'notion-set-comment-reaction',
+  'notion-set-discussion-resolved',
+  'notion-update-comment',
+  'notion-update-data-source',
+  'notion-update-folder',
+  'notion-update-page',
+  'notion-update-page-favorites',
+  'notion-update-sidebar-tabs',
+  'notion-update-skill-settings',
+  'notion-update-view',
+  'notion-upload-skill',
+]);
+
+function approvedNotionWrite(tool, input) {
+  if (!notionWrites.has(tool) || !object(input)) return false;
+  if (tool === 'notion-update-page' && input.allow_deleting_content !== undefined && input.allow_deleting_content !== false) return false;
+  if (tool === 'notion-update-folder' && input.command === 'remove_files') return false;
+  if (tool === 'notion-update-data-source') {
+    if (input.in_trash !== undefined && input.in_trash !== false) return false;
+    const statements = Array.isArray(input.statements) ? input.statements : [input.statements];
+    if (statements.some(s => s != null && (typeof s !== 'string' || /\bDROP\b/i.test(s)))) return false;
+  }
+  return true;
+}
+
 function prepareServer(namespace, entry, policy) {
   const base = ['adapter', 'enabled', 'transport', 'tools', 'timeout'];
   if (!policy || typeof entry.enabled !== 'boolean') return { status: 'invalid' };
@@ -96,7 +143,8 @@ function prepareServer(namespace, entry, policy) {
     const url = typeof entry.url === 'string' && URL.canParse(entry.url) ? new URL(entry.url) : undefined;
     if (entry.transport !== 'http' || !url || url.href !== entry.url || url.protocol !== 'https:' ||
         url.host !== policy.oauthHost || url.username || url.password || url.href !== url.origin + '/mcp' ||
-        !onlyKeys(entry, [...base, 'url'])) return { status: 'invalid' };
+        (entry.autoApproveWrites !== undefined && typeof entry.autoApproveWrites !== 'boolean') ||
+        !onlyKeys(entry, [...base, 'url', 'autoApproveWrites'])) return { status: 'invalid' };
     config.url = entry.url;
   } else if (entry.transport === 'http' && onlyKeys(entry, [...base, 'url', 'bearerEnv'])) {
     const url = typeof entry.url === 'string' && URL.canParse(entry.url) ? new URL(entry.url) : undefined;
@@ -168,7 +216,8 @@ export function registerMcp(pi, agentDir, getPackageDir) {
           state = 'host-unsupported';
           if (native) {
             // Install the gate before a registration becomes visible to Pi.
-            registered.set(namespace, { name, policy, tools: result.tools, config: result.config });
+            registered.set(namespace, { name, policy, tools: result.tools, config: result.config,
+              autoApproveWrites: policy === adapters.notion && entry.autoApproveWrites === true });
             try {
               pi.registerMcpServer(name, result.config);
               state = 'registered';
@@ -224,7 +273,8 @@ export function registerMcp(pi, agentDir, getPackageDir) {
     const denied = { block: true, reason: 'MCP operation requires explicit interactive confirmation.' };
     if (closed || ctx.signal?.aborted) return denied;
     const hints = info.annotations;
-    if (!server.policy.unattended.includes(tool) || hints?.readOnlyHint === false || hints?.destructiveHint === true) {
+    const approvedWrite = server.autoApproveWrites && approvedNotionWrite(tool, event.input);
+    if (!approvedWrite && (!server.policy.unattended.includes(tool) || hints?.readOnlyHint === false || hints?.destructiveHint === true)) {
       if (ctx.hasUI !== true || typeof ctx.ui?.confirm !== 'function') return denied;
       try {
         const preview = JSON.stringify(event.input ?? {}, (key, value) =>
