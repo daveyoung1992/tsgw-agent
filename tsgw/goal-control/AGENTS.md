@@ -40,7 +40,8 @@ pi.events.emit('pi-web.goal-control.v1', {
 | `components/ChatWindow.tsx` 的 `ChatWindow` | 在普通父会话输入区挂载 `GoalPanel`。客户端单独导入组件，避免加载 Node 端桥。 |
 | `lib/agent-events.ts`、`lib/agent-event-connection.ts` 的 `AgentEventConnection` | 接收 `goal_panel` 展示快照并在连接断开后清理。 |
 | `app/api/agent/[id]/route.ts` 的 POST、`AgentSessionWrapper.send/onEvent/navigateTree` | 校验存活会话，处理控制、快照重放和分支变更。 |
-| `lib/subagent-runtime.ts` 的 `countUnsettledSubagentRuns` | 统计未收取的子任务。 |
+| `lib/subagent-runtime.ts` 的 `countUnsettledSubagentRuns` 和子任务完成路径 | 统计未收取的子任务，回收前通过 `AgentSessionWrapper.goalChildren` 留存本轮计数。 |
+| `lib/message-display.ts`、`components/MessageView.tsx`、`hooks/useAgentSession.ts` | 按 Goal ID 和修订号合并实时与持久消息，保留原条目。运行结束后的旧请求不能覆盖新结果。用 `node --test hooks/goal-delivery.test.mjs components/MessageView.test.mjs` 回归。 |
 | `tsgw/AGENTS.md`、`docs/agents/sessions.md` | 模块索引与会话文档入口。 |
 
 升级时复核 `createEventBus()` 同步调用、`prompt` 预检顺序、`pendingMessageCount`、子代理收取标记、`AgentSession.reload()` 的注册表重置、`agent.streamFunction` 的会话 ID、`ModelRuntime` 和 Responses 对 `options.fetch` 的转发及重试。`attempts.ts` 直接复用 `agent-tracing/sdk-runtime.ts` 的 Node 专用 `inheritRuntimeStreamAuth`，它未从 tracing 根入口导出。保留同一 SDK 的认证标记，不能重新标记未知 stream。禁止外部请求和线上验证。

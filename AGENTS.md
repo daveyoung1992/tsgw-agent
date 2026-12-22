@@ -22,6 +22,8 @@ Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint` · Tests: `n
 
 ## Managed npm releases
 
+- Develop and release from `tsgw`. Keep the source, tests and release checks together. Keep deployment settings and credentials outside Git. The CI patch changes distribution metadata in the runner checkout only.
+
 - Publish this fork only through [Pi Web npm next](.github/workflows/pi-web-npm.yml) using GitHub Actions OIDC and the scoped `@youngwawapro/tsgw-agent` package on `next`. Use the workflow's `publish` path and verify the published version and integrity. Never publish locally or fall back to a token, bootstrap, or staging workflow.
 - Production installs and upgrades must go through the managed updater from npm. Keep its verification, activation, health and rollback gates intact. Never install from a checkout or local tarball, patch a live installation, run CLI updates against it, or restart a service to bypass a gate. The Quick Start commands apply only to isolated development instances.
 - Set `PI_WEB_SKIP_VERSION_CHECK=1` in the managed service environment before startup. It suppresses the Web registry check. The explicit CLI `update` and `update --check` commands remain available for unmanaged installations. See the [release guide](tsgw/release/README.md).
