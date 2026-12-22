@@ -40,8 +40,7 @@ import { formatSessionSummary } from "@/lib/session-stats-format";
 import { userMessageKey } from "@/lib/prompt-recovery";
 import { carryMessageKeys, messageRenderKeys, withLiveUserEntryId, type DeliveredUserMessage } from "@/lib/message-keys";
 import { createIdleMessageReads, entriesAfter } from "@/lib/idle-message-read";
-import { goalDeliveryId, isHiddenCustomMessage } from "@/lib/message-display";
-import { isRecord } from "@/lib/is-record";
+import { goalDelivery, isHiddenCustomMessage } from "@/lib/message-display";
 import type { DebugClientSession } from "@/lib/debug-types";
 import { peekPageId } from "@/lib/page-debug";
 import type { Translate } from "@/lib/i18n/types";
@@ -663,9 +662,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [applyLiveUsage]);
 
-  const rereadAfterRunEnd = (sid: string, showLoading: boolean, includeState: boolean) => (
-    loadSessionRef.current(sid, showLoading, includeState) as Promise<SessionLoad>
-  );
+  const rereadAfterRunEnd = async (sid: string, showLoading: boolean, includeState: boolean): Promise<SessionLoad> => {
+    // The settled history may already be on screen when a slow agent_end read returns.
+    const latest = lastReadContextRef.current;
+    if (!includeState && latest?.sid === sid && latest.seq > readsBeforeRunEndRef.current) {
+      return { status: "loaded", agentState: null };
+    }
+    return loadSessionRef.current(sid, showLoading, includeState) as Promise<SessionLoad>;
+  };
 
   // A run's end makes every read already out stale: the end's own read, and any
   // caller after it, must not share one started before (the reconnect's read,
@@ -691,6 +695,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     try {
       if (showLoading) setLoading(true);
       const res = await fetch(sessionViewReadUrl(sid, options?.force));
+      const d = res.ok ? await res.json() as SessionData : null;
+      if (sessionIdRef.current !== sid) return { status: "stale" };
+      // Settlement also supersedes an earlier 404 for a session's first write.
+      if (readSeq <= readsBeforeRunEndRef.current) return await rereadAfterRunEnd(sid, showLoading, includeState);
       if (res.status === 404) {
         if (showLoading) {
           setData(null);
@@ -706,12 +714,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         deleteSessionViewSnapshot(sid);
         return { status: "missing" };
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d = await res.json() as SessionData;
-      if (sessionIdRef.current !== sid) return { status: "stale" };
-      // A run ended while this read was out: its snapshot lacks the run's last
-      // messages, so read again rather than show it.
-      if (readSeq <= readsBeforeRunEndRef.current) return await rereadAfterRunEnd(sid, showLoading, includeState);
+      if (!d) throw new Error(`HTTP ${res.status}`);
       if ((lastReadContextRef.current?.seq ?? 0) < readSeq) {
         lastReadContextRef.current = { sid, seq: readSeq, messages: d.context.messages, entryIds: d.context.entryIds ?? [] };
       }
@@ -820,6 +823,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return { status: "loaded", agentState: null };
       }
     } catch (e) {
+      if (sessionIdRef.current !== sid) return { status: "stale" };
+      if (readSeq <= readsBeforeRunEndRef.current) return await rereadAfterRunEnd(sid, showLoading, includeState);
       setError(String(e));
       return { status: "error" };
     } finally {
@@ -1515,7 +1520,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // entry_appended never crosses the wire. Read the committed branch now,
         // even when prompt_done still owns the UI completion notification.
         const sid = sessionIdRef.current;
-        if (sid && (agentWasActive || rpcPromptPendingRef.current)) {
+        if (sid) {
           invalidateSessionReads(sid);
           void loadSession(sid);
         }
@@ -1637,11 +1642,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const notices = event.transcriptNotices;
           // Manual Goal completion uses sendMessage. Its entry can already be
           // in a reconnect snapshot, with a different persistence timestamp.
-          const goalId = goalDeliveryId(completed);
-          const revision = completed.role === "custom" && isRecord(completed.details) ? completed.details.revision : undefined;
+          const delivery = goalDelivery(completed);
+          if (delivery && sessionIdRef.current) invalidateSessionReads(sessionIdRef.current);
           setMessages((prev) => {
-            if (goalId && prev.some((m) => m.role === "custom" && goalDeliveryId(m) === goalId
-              && isRecord(m.details) && m.details.revision === revision)) return prev;
+            if (delivery && prev.some((m) => {
+              const seen = goalDelivery(m);
+              return seen?.goalId === delivery.goalId && seen.revision === delivery.revision;
+            })) return prev;
             return [...prev, withTranscriptNotices(normalizeToolCalls(completed), notices)];
           });
           if (completed.role === "toolResult") {

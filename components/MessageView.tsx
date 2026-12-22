@@ -12,7 +12,7 @@ import { copyText } from "@/lib/clipboard";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { parseCompactionSummary } from "@/lib/compaction-summary";
-import { getAssistantErrorMessage, getThinkingPreview, goalDeliveryId, hasAssistantAnswer, isAssistantAborted, isAssistantTruncated, isEmptyThinkingBlock, splitThinkingPieces } from "@/lib/message-display";
+import { getAssistantErrorMessage, getThinkingPreview, goalDelivery, hasAssistantAnswer, isAssistantAborted, isAssistantTruncated, isEmptyThinkingBlock, splitThinkingPieces } from "@/lib/message-display";
 import { imageSrc } from "@/lib/image-content";
 import { stripAnsi } from "@/lib/ansi";
 import { sliceText } from "@/lib/text-cut";
@@ -381,11 +381,15 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     if ((message as CustomMessage).customType === "compaction") {
       return <CompactionMessageView message={message as CustomMessage} />;
     }
-    const goalId = goalDeliveryId(message);
-    if (goalId) {
+    const delivery = goalDelivery(message);
+    if (delivery) {
+      // Only the view is assistant-shaped. The transcript retains the Router entry and its details.
       return <AssistantMessageView
-        goalId={goalId}
-        message={{ role: "assistant", provider: "", model: "", timestamp: message.timestamp, content: [{ type: "text", text: getMessageText(message.content) }] }}
+        goalId={delivery.goalId}
+        message={{
+          role: "assistant", provider: "", model: "", timestamp: message.timestamp,
+          content: [{ type: "text", text: delivery.content }],
+        }}
         entryId={entryId} cwd={cwd} onOpenFile={onOpenFile} showTimestamp
       />;
     }

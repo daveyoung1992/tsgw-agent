@@ -85,14 +85,18 @@ export interface TurnAnchorMessage {
 }
 
 /** Older Router summaries encode completion only in the first line. Explicit status wins. */
-export function goalDeliveryId(message: TurnAnchorMessage): string | undefined {
+export function goalDelivery(message: TurnAnchorMessage) {
   if (message.role !== "custom" || message.customType !== "goal-v3-summary" || !message.display) return;
   const { details, content } = message;
   if (!isRecord(details) || typeof details.goalId !== "string" || !details.goalId.trim()
     || typeof content !== "string" || !content.trim()) return;
   if (details.status === "complete" || (details.status === undefined && content.startsWith("Goal · complete ·"))) {
-    return details.goalId;
+    return { goalId: details.goalId, revision: details.revision, content };
   }
+}
+
+export function goalDeliveryId(message: TurnAnchorMessage): string | undefined {
+  return goalDelivery(message)?.goalId;
 }
 
 /**
