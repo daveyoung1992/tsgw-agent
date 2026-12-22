@@ -39,7 +39,7 @@ import { WebPluginHost } from "./web-plugins";
 import { readSubagentSessionResources, SUBAGENT_CONTROL_TOOL_NAMES } from "./subagents";
 import { hasSideMetadata } from "./side-session";
 import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family";
-import { getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime";
+import { countUnsettledSubagentRuns, getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime";
 import { resolveShellTools } from "./powershell-settings";
 import type { McpHost } from "./mcp-host";
 import type { DebugMcpHost, DebugWrapperSnapshot } from "./debug-types";
@@ -459,7 +459,8 @@ export class AgentSessionWrapper {
         activeInput: () => !!this.drafts?.pending || this.arrivingPromptCount > 0 || this.mcpPromptWait !== null
           || this.parkedDuringCompaction.length > 0 || inner.pendingMessageCount > 0,
         hasChildren: () => hasUnsettledSubagentRun(this.sessionId),
-      });
+        childCount: () => countUnsettledSubagentRuns(this.sessionId),
+      }, event => this.emitPiWeb(event));
     }
     this.exactSystemPrompt = options.exactSystemPrompt;
     this.chatOnly = options.chatOnly ?? false;
@@ -1244,7 +1245,13 @@ export class AgentSessionWrapper {
     options: { summarize?: boolean },
   ): Promise<{ cancelled: boolean }> {
     const activeBefore = this.inner.getActiveToolNames();
-    const result = await this.inner.navigateTree(targetId, options);
+    const finishNavigation = this.goalControl?.panel.beginNavigation();
+    let result;
+    try {
+      result = await this.inner.navigateTree(targetId, options);
+    } finally {
+      finishNavigation?.();
+    }
     if (result.cancelled || this.chatOnly) return { cancelled: result.cancelled };
 
     const entries = this.inner.sessionManager.getEntries();
@@ -1302,6 +1309,8 @@ export class AgentSessionWrapper {
 
   private emit(event: AgentEvent): void {
     if (event.type === "queue_update" && this.drafts?.pending) event = { ...event, ...this.mergedQueuedMessages() };
+    if (this.listeners.size && (event.type === "entry_appended" || event.type === "agent_settled"
+      || event.type === "prompt_done" || event.type === "tool_execution_end")) this.goalControl?.panel.refresh();
     // A session_start handler that throws as the session starts is one of its startup issues, as
     // pi's TUI shows it then: every stream the page opens hears it, not only one open at that moment.
     if (event.type === "extension_error" && event.event === "session_start" && this.startupNotices && !this.extensionsBound) {
@@ -1456,6 +1465,8 @@ export class AgentSessionWrapper {
       return () => {};
     }
     this.listeners.add(listener);
+    const panel = this.goalControl?.panel.snapshot();
+    if (panel) listener(panel);
     for (const event of this.ui.pendingUiRequests.values()) listener(event);
     // A replayed start says how long the call has run (`elapsedMs`, this process's clock): the
     // page's live elapsed time on its card counts from the start it saw, which a reload missed.
@@ -1574,19 +1585,44 @@ export class AgentSessionWrapper {
       // instead; refuse as /api/agent/new does, and the composer offers the fork.
       // (A `!` command already refuses.) Typed, so the route names the folder for
       // the composer (#1422).
-      if (type === "prompt" && !existsSync(this.cwd)) {
+      if ((type === "prompt" || type === "goal_action") && !existsSync(this.cwd)) {
         throw cwdMissingError(this.cwd);
       }
 
       // Every command's promise is awaited here, never returned: the `finally` below
       // releases what the command holds (its arrival, the session-command count),
       // and a returned promise would run it before the command ends.
-      if (this.drafts?.pending && (type === "prompt" || type === "steer" || type === "follow_up")) {
+      if (this.drafts?.pending && (type === "prompt" || type === "steer" || type === "follow_up" || type === "goal_action")) {
         throw refusal("Recall the stopped Goal draft before sending another message.", 409);
       }
       switch (type) {
       case "prompt":
         return await this.runPrompt(command, promptCounted);
+
+      case "goal_action": {
+        if (!this.isAlive() || !this.extensionsBound || !this.goalControl || (this.shellRunning && !this.inner.isStreaming)) {
+          throw refusal("Goal session unavailable", 409);
+        }
+        if (command.verb === "resume" && this.goalControl.activeInput()) {
+          throw refusal("Wait for pending input before resuming the Goal", 409);
+        }
+        // Keep the same lifetime and dialog semantics as a dispatched extension command.
+        // Do not queue the action behind a running prompt or turn its objective into input.
+        let dispatched = false;
+        try {
+          await this.goalControl.panel.action(command, () => {
+            this.ui.renewExtensionUiStop();
+            this.pendingPromptCount++;
+            dispatched = true;
+          });
+          return null;
+        } finally {
+          if (dispatched) {
+            this.pendingPromptCount--;
+            this.notifyAgentRunCompleteIfIdle();
+          }
+        }
+      }
 
       case "abort": {
         this.goalControl?.stop();
@@ -2275,6 +2311,7 @@ export class AgentSessionWrapper {
     this.ui.renewExtensionUiStop();
     const activeToolNames = this.inner.getActiveToolNames();
     await this.waitForExtensionsBound();
+    if (this.goalControl?.panel.busy) throw refusal("A Goal action is in progress", 409);
     this.ui.extensionStatuses.clear();
     this.ui.resetExtensionWidgetsForReload();
     this.ui.resetExtensionFrames();
@@ -2523,7 +2560,7 @@ export class AgentSessionWrapper {
       reload: async () => {
         // As pi's TUI: a command runs inside its own prompt, so the pending
         // prompt does not count; only a streaming or compacting turn does.
-        const busy = this.inner.isStreaming
+        const busy = this.inner.isStreaming || this.goalControl?.panel.busy
           ? "Wait for the current response to finish before reloading."
           : this.inner.isCompacting
             ? "Wait for compaction to finish before reloading."

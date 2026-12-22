@@ -1,5 +1,7 @@
-import { AgentSession, type EventBus } from "@earendil-works/pi-coding-agent";
+import { AgentSession, type EventBus, type SessionManager } from "@earendil-works/pi-coding-agent";
+import { goalPanel, type GoalPanelEvent, type GoalPanelProvider } from "./panel";
 import { attemptBinding, type BindAttempts } from "./attempts";
+export type { GoalPanelEvent, GoalPanelProvider, GoalView } from "./panel";
 export { goalDrafts } from "./drafts";
 
 export const GOAL_CONTROL_CHANNEL = "pi-web.goal-control.v1";
@@ -8,6 +10,8 @@ type StopListener = () => void;
 export interface GoalControl {
   activeInput(): boolean;
   hasChildren(): boolean;
+  childCount?(): number;
+  registerPanel?(provider: GoalPanelProvider): () => void;
   subscribeStop(listener: StopListener): () => void;
   readonly bindAttempts?: BindAttempts;
   enter?: () => () => void;
@@ -19,9 +23,11 @@ type Request = { sessionId: string; accept(control: GoalControl): void };
 /** One listener on the wrapper's own bus. Only a plugin handshake creates a control. */
 export function attachGoalControl(
   bus: Pick<EventBus, "on">,
-  session: { readonly sessionId: string },
-  state: Pick<GoalControl, "activeInput" | "hasChildren" | "enter" | "stopAndRecall">,
+  session: { readonly sessionId: string; readonly sessionManager: SessionManager },
+  state: Pick<GoalControl, "activeInput" | "hasChildren" | "childCount" | "enter" | "stopAndRecall">,
+  publish: (event: GoalPanelEvent) => void,
 ) {
+  const panel = goalPanel(session.sessionManager, publish);
   const attempts = session instanceof AgentSession ? attemptBinding(session) : undefined;
   const listeners = new Set<StopListener>();
   let control: GoalControl | undefined;
@@ -39,6 +45,11 @@ export function attachGoalControl(
     const result: GoalControl = Object.freeze({
       activeInput: () => stale() || stopping || preparing || state.activeInput(),
       hasChildren: () => stale() || state.hasChildren(),
+      childCount: () => stale() ? 0 : state.childCount?.() ?? Number(state.hasChildren()),
+      registerPanel(provider: GoalPanelProvider) {
+        if (stale() || stopping) throw new Error("Goal control unavailable");
+        return panel.register(provider);
+      },
       ...(state.enter && state.stopAndRecall ? {
         enter() {
           if (stale() || stopping) throw new Error("Goal session closed");
@@ -89,10 +100,13 @@ export function attachGoalControl(
   function reset() {
     stop();
     control = undefined;
+    panel.reset();
     listeners.clear();
   }
 
   return {
+    panel,
+    activeInput: () => control?.activeInput() ?? true,
     // Wrapper admission serializes SDK preflight, including a parked delivery.
     // A running prompt no longer owns this flag once accepted.
     setPreparing(value: boolean) { preparing = value; },

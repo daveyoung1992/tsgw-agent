@@ -338,7 +338,11 @@ function unsettledSubagentRuns(): ParentNotification[] {
  * turn a report starts decides that (#1434).
  */
 export function hasUnsettledSubagentRun(sessionId: string): boolean {
-  return subagentFamily(sessionId, unsettledSubagentRuns()).size > 1;
+  return countUnsettledSubagentRuns(sessionId) > 0;
+}
+
+export function countUnsettledSubagentRuns(sessionId: string): number {
+  return subagentFamily(sessionId, unsettledSubagentRuns()).size - 1;
 }
 
 /** `sessionId` and every session under it, at any depth, by the rows' direct parents. */

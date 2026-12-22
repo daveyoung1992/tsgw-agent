@@ -36,6 +36,10 @@ export async function POST(
 
     // Fast path: already-running session
     const existing = getRpcSession(id);
+    // A panel belongs to one live extension registration. Never start a replacement for a stale click.
+    if (body.type === "goal_action" && (!existing?.isAlive() || existing.sessionId !== id)) {
+      throw refusal("Goal session unavailable", 409);
+    }
     if (body.type === "set_tools") {
       const filePath = existing?.sessionFile || await resolveSessionPath(id) || undefined;
       if (!existing?.isAlive() && !filePath) {

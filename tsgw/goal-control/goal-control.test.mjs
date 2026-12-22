@@ -281,14 +281,239 @@ test("child work and uncollected parent reports belong to this session and this 
   globalThis.__piSubagentRuns.set(child.sessionId, { run: child });
   assert.equal(control.hasChildren(), true);
   assert.equal(other.control.hasChildren(), false);
+  assert.equal(other.control.childCount(), 0);
+  const nested = { sessionId: randomUUID(), parentSessionId: child.sessionId };
+  globalThis.__piSubagentRuns.set(nested.sessionId, { run: nested });
+  assert.equal(control.childCount(), 2);
+  globalThis.__piSubagentRuns.delete(nested.sessionId);
   globalThis.__piSubagentRuns.delete(child.sessionId);
   globalThis.__piSubagentParentNotifications.add(child);
   globalThis.__piSubagentConsumedResults.set(child.sessionId, "old");
   assert.equal(control.hasChildren(), true);
+  assert.equal(control.childCount(), 1);
   globalThis.__piSubagentConsumedResults.set(child.sessionId, "new");
   assert.equal(control.hasChildren(), false);
+  assert.equal(control.childCount(), 0);
   globalThis.__piSubagentParentNotifications.delete(child);
   globalThis.__piSubagentConsumedResults.delete(child.sessionId);
+});
+
+const view = {
+  id: "goal-1", revision: 1, objective: "test", status: "active", reason: "", progress: "", result: "",
+  elapsedMs: 234, items: [{ id: "a", title: "test", done: false, percent: null }],
+  percent: 0, inputTokens: null, outputTokens: 2, children: 0,
+};
+
+function watchPanel(wrapper) {
+  const events = [];
+  const off = wrapper.onEvent(event => { if (event.type === "goal_panel") events.push(event); });
+  return { off, events, get last() { return events.at(-1); } };
+}
+
+function action({ binding, goal: { id, revision } }, verb = "pause") {
+  return { type: "goal_action", binding, id, revision, verb };
+}
+
+test("a live provider publishes only display data over SSE, rereads on reconnect and never renews the lease", async (t) => {
+  const { createAgentEventStream } = await jiti.import("../../lib/agent-event-stream.ts");
+  let api;
+  const { wrapper, control } = await setup(t, { extension(pi) { api = pi; } });
+  let value = { ...view, private: "secret", items: [{ ...view.items[0], evidence: "secret" }] };
+  const feed = watchPanel(wrapper);
+  assert.equal(feed.last, undefined);
+  const idle = wrapper.getDebugSnapshot().idle;
+  const remove = control.registerPanel({ read: () => value, async action() {} });
+  await Promise.resolve();
+  assert.deepEqual(feed.last.goal, view);
+  feed.off();
+  async function connect() {
+    const stream = createAgentEventStream(new Request("http://localhost/events"), wrapper.sessionId, Promise.resolve(wrapper));
+    const reader = stream.getReader();
+    try {
+      for (let i = 0; i < 10; i++) {
+        const text = new TextDecoder().decode((await reader.read()).value);
+        if (!text.startsWith("data: ")) continue;
+        const event = JSON.parse(text.slice(6));
+        if (event.type === "goal_panel") return event;
+      }
+      assert.fail("no replay");
+    } finally { await reader.cancel(); }
+  }
+  assert.deepEqual(await connect(), feed.last);
+  value = { ...view, status: "paused", revision: 2 };
+  assert.deepEqual((await connect()).goal, value);
+  assert.deepEqual(wrapper.getDebugSnapshot().idle, idle);
+  const live = watchPanel(wrapper);
+  value = { ...view, revision: 3 };
+  api.appendEntry("fixture", {});
+  await Promise.resolve();
+  assert.deepEqual(live.last.goal, value);
+  remove();
+  assert.equal(live.last.goal, null);
+  assert.equal(requests.length, 0);
+});
+
+test("only a current, valid Goal view authorizes one of the four typed actions", async (t) => {
+  const { wrapper, control } = await setup(t);
+  const other = await setup(t);
+  const calls = [];
+  let value = view;
+  const provider = { read() { if (value instanceof Error) throw value; return value; }, async action(...args) { calls.push(args); } };
+  assert.throws(() => control.registerPanel({}));
+  const remove = control.registerPanel(provider);
+  const feed = watchPanel(wrapper);
+  const command = action(feed.last);
+  await assert.rejects(other.wrapper.send(command), { status: 409 });
+  other.control.registerPanel(provider);
+  await assert.rejects(other.wrapper.send(command), { status: 409 });
+  for (const patch of [{ verb: "start" }, { verb: "__proto__" }, { id: "" }, { id: [] }, { revision: -1 },
+    { revision: 1.5 }, { revision: "1" }, { revision: 2 ** 53 }, { binding: null }, { objective: "extra" },
+    { verb: "update" }, { verb: "update", objective: "  " }, { verb: "update", objective: "x".repeat(4001) },
+    { verb: "update", objective: {} }, { toolNames: [] }, { sessionId: other.wrapper.sessionId }]) {
+    await assert.rejects(wrapper.send({ ...command, ...patch }), { status: 400 });
+  }
+  for (value of [null, new Error("secret"), { ...view, status: "other" }, { ...view, percent: NaN },
+    { ...view, elapsedMs: -1 }, { ...view, items: [null] }, { ...view, children: 1.2 }, { ...view, inputTokens: Infinity }]) {
+    await assert.rejects(wrapper.send(command), { status: 409 });
+    assert.equal(feed.last.goal, null);
+  }
+  value = { ...view, revision: 2 };
+  await assert.rejects(wrapper.send(command), { status: 409 });
+  await assert.rejects(wrapper.send({ ...command, id: "other", revision: 2 }), { status: 409 });
+  assert.deepEqual(calls, []);
+  for (const verb of ["pause", "resume", "clear", "update"]) {
+    const objective = verb === "update" ? "/other --flag\nsecond line" : undefined;
+    await wrapper.send({ ...action(feed.last, verb), objective });
+    assert.deepEqual(calls.at(-1), [verb, view.id, 2, objective]);
+  }
+  const old = action(feed.last);
+  remove();
+  control.registerPanel(provider);
+  remove();
+  await assert.rejects(wrapper.send(old), { status: 409 });
+  assert.deepEqual(feed.last.goal, value);
+  assert.equal(calls.length, 4);
+  assert.equal(requests.length, 0);
+});
+
+test("agent POST dispatches against the live registration only, never recreating a reaped wrapper", async t => {
+  const routes = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
+  const { POST } = await routes.import("../../app/api/agent/[id]/route.ts");
+  const { getRpcSession } = await routes.import("../../lib/rpc-manager.ts");
+  await mkdir(join(root, "extensions"), { recursive: true });
+  const fixture = join(root, "extensions/panel.js");
+  await writeFile(fixture, `export default function (pi) {
+    pi.on("session_start", (_, ctx) => {
+      pi.events.emit(${JSON.stringify(channel)}, { sessionId: ctx.sessionManager.getSessionId(), accept(control) {
+        let goal = ${JSON.stringify(view)};
+        control.registerPanel({ read: () => goal, async action(verb) {
+          if (verb !== "pause") throw new Error("private extension failure");
+          goal = { ...goal, status: "paused", revision: 2 };
+        } });
+      } });
+    });
+  }`);
+  t.after(() => rm(fixture));
+  const saved = pi.SessionManager.create(root);
+  saved.appendMessage({ role: "user", content: "fixture", timestamp: Date.now() });
+  const { session } = await startRpcSession(saved.getSessionId(), saved.getSessionFile(), root);
+  t.after(() => session.shutdown());
+  await session.waitUntilReady();
+  const id = session.sessionId;
+  const post = body => POST(new Request(`http://localhost/api/agent/${id}`, {
+    method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" },
+  }), { params: Promise.resolve({ id }) });
+  const feed = watchPanel(session);
+  const command = action(feed.last);
+  assert.equal((await post({ ...command, verb: "unknown" })).status, 400);
+  assert.equal((await post(command)).status, 200);
+  assert.equal(feed.last.goal.status, "paused");
+  assert.equal((await post(command)).status, 409);
+  const rejected = await post(action(feed.last, "resume"));
+  assert.equal(rejected.status, 409);
+  assert.doesNotMatch(await rejected.text(), /private extension failure/);
+  await session.shutdown();
+  assert.equal(getRpcSession(id), undefined);
+  assert.equal((await post(command)).status, 409);
+  assert.equal(getRpcSession(id), undefined);
+  const chat = await startRpcSession(id, saved.getSessionFile(), root, { toolNames: [] });
+  t.after(() => chat.session.shutdown());
+  assert.equal(watchPanel(chat.session).last, undefined);
+  assert.equal((await post(command)).status, 409);
+});
+
+test("resume respects pending input and outstanding draft receipts", async t => {
+  const { wrapper, control, session } = await setup(t);
+  let calls = 0;
+  control.registerPanel({ read: () => view, async action() { calls++; } });
+  const command = action(watchPanel(wrapper).last, "resume");
+  const leave = control.enter();
+  await session.steer("queued");
+  await assert.rejects(wrapper.send(command), { status: 409 });
+  const draft = await wrapper.send({ type: "clear_queue" });
+  leave();
+  await assert.rejects(wrapper.send({ ...command, verb: "clear" }), { status: 409 });
+  assert.equal(calls, 0);
+  await wrapper.send({ type: "goal_draft_ack", receipt: draft.goalReceipt });
+  await wrapper.send(command);
+  assert.equal(calls, 1);
+});
+
+test("live Pause bypasses prompt queuing, overlapping actions and navigation cannot cross the pending call", async (t) => {
+  const hold = gate(), pending = gate();
+  steps.push(hold.wait);
+  const { wrapper, control } = await setup(t);
+  const feed = watchPanel(wrapper);
+  const calls = [];
+  control.registerPanel({ read: () => view, async action(verb) { calls.push(verb); await pending.wait(); } });
+  await Promise.resolve();
+  const command = action(feed.last);
+  await wrapper.send({ type: "prompt", message: "run" });
+  await hold.entered;
+  try {
+    const pause = wrapper.send(command);
+    await pending.entered;
+    assert.equal(wrapper.isStreaming, true);
+    assert.equal(control.activeInput(), false);
+    await assert.rejects(wrapper.send(command), { status: 409 });
+    await assert.rejects(wrapper.send({ type: "navigate_tree", targetId: "other" }), { status: 409 });
+    pending.release();
+    await pause;
+    assert.deepEqual(calls, ["pause"]);
+    assert.equal(requests.length, 1);
+  } finally {
+    pending.release();
+    hold.release();
+    await wrapper.inner.agent.waitForIdle();
+  }
+});
+
+test("tree moves, reload and shutdown invalidate an identical id and revision", async (t) => {
+  const { wrapper, session, control, controls } = await setup(t);
+  const manager = session.sessionManager;
+  const targetId = manager.appendCustomEntry("start", {});
+  manager.appendCustomEntry("tail", {});
+  const calls = [];
+  const provider = { read: () => view, async action(verb) { calls.push(verb); } };
+  const off = control.registerPanel(provider);
+  const feed = watchPanel(wrapper);
+  const old = action(feed.last);
+  await wrapper.send({ type: "navigate_tree", targetId });
+  assert.equal(manager.getLeafId(), targetId);
+  assert.notEqual(feed.last.binding, old.binding);
+  await assert.rejects(wrapper.send(old), { status: 409 });
+  const moved = action(feed.last);
+  await wrapper.send({ type: "reload" });
+  assert.equal(feed.last.goal, null);
+  assert.throws(() => control.registerPanel(provider));
+  controls.at(-1).registerPanel(provider);
+  off();
+  await assert.rejects(wrapper.send(moved), { status: 409 });
+  await wrapper.send(action(feed.last));
+  assert.deepEqual(calls, ["pause"]);
+  await wrapper.shutdown();
+  assert.throws(() => controls.at(-1).registerPanel(provider));
+  assert.equal(feed.last.goal, null);
 });
 
 test("Stop, reload and shutdown are synchronous, scoped, and stale controls cannot reattach", async (t) => {

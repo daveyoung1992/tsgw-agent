@@ -1,5 +1,6 @@
 import type { AgentWireEvent } from "./agent-events";
 import { logAgentError } from "../tsgw/cat-monitoring";
+import { receiveGoalPanel } from "../tsgw/goal-control/useGoalPanel";
 import type { DebugEventConnectionSnapshot, DebugStreamCloseReason } from "./debug-types";
 
 export interface AgentEventSourceLike {
@@ -242,6 +243,10 @@ export class AgentEventConnection {
         this.options.onEvent(event);
         return;
       }
+      if (event.type === "goal_panel") {
+        if (attempt.ready) receiveGoalPanel(sessionId, source, event);
+        return;
+      }
       if (event.type === "heartbeat") {
         connection.lastHeartbeatAt = connection.lastSeenAt;
         return;
@@ -301,6 +306,7 @@ export class AgentEventConnection {
     if (connection.watchdog !== null) clearInterval(connection.watchdog);
     connection.watchdog = null;
     connection.attempt.fail(error);
+    receiveGoalPanel(connection.sessionId, connection.source);
     connection.source.close();
     if (this.current === connection) this.current = null;
   }

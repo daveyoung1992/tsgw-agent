@@ -1,4 +1,5 @@
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { GoalPanelEvent } from "../tsgw/goal-control";
 import type { TranscriptNotice } from "./transcript-notices";
 import type { AgentMessage, ExtensionUiRequest } from "./types";
 
@@ -104,6 +105,7 @@ export type PiWebAgentEvent =
   /** The stream's first event; the server then replays what the session still holds. */
   | { type: "connected"; sessionId: string; isStreaming: boolean; pendingExtensionUiIds: string[] }
   | { type: "heartbeat" }
+  | GoalPanelEvent
   /** The session could not start: the stream's last event, and the page stops reconnecting. */
   | { type: "startup_error"; errorMessage: string }
   /** The session's runtime is gone: its owner shut it down, deleted it or the server stops. */

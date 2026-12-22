@@ -42,6 +42,7 @@ import { attachFilesToChat, dropIntoChat, type ChatDropTarget } from "@/lib/chat
 import type { SessionReferenceTarget } from "@/lib/session-reference-target";
 import { MessageView } from "./MessageView";
 import { NoticeDismissButton } from "@/tsgw/notice-dismiss";
+import { GoalPanel } from "@/tsgw/goal-control/GoalPanel";
 import { MarkdownBody } from "./MarkdownBody";
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
 import { getUserMessageDraftImages, getUserMessageText } from "@/lib/composer-images";
@@ -1527,6 +1528,11 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
               </div>
               {newSessionContextBar}
             </div>
+          </div>
+        )}
+        {session && !panel && !isHiddenRelation(session.relation) && toolPreset !== "none" && (
+          <div style={{ flexShrink: 0, minWidth: 0, paddingLeft: CHAT_COLUMN_PADDING, paddingRight: `calc(${isMobile ? CHAT_COLUMN_PADDING : CHAT_COLUMN_PADDING + CHAT_MINIMAP_WIDTH}px + var(--chat-scrollbar, 0px))` }}>
+            <GoalPanel key={session.id} sessionId={session.id} />
           </div>
         )}
         {chatInputElement}
