@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import net from "node:net";
 import { dirname, join } from "node:path";
@@ -35,7 +35,7 @@ async function eventually(check) {
 // Uses the real persistent runtime, SDK sessions, wrapper observer/admission and
 // follow-up queue. Only the provider and registry/reopen boundary are isolated.
 async function fixture(t) {
-  const directory = await mkdtemp(join(tmpdir(), "wakeup-persistent-sdk-"));
+  const directory = await mkdtemp(join(await realpath(tmpdir()), "wakeup-persistent-sdk-"));
   const agentDir = join(directory, "agent"), sourceCwd = join(directory, "source"), targetCwd = join(directory, "target");
   await Promise.all([agentDir, sourceCwd, targetCwd].map(path => mkdir(path, { recursive: true })));
   await writeFile(join(targetCwd, "AGENTS.md"), "# Target rules\nTARGET_PROJECT_RULE_9371\n");

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -12,7 +12,7 @@ const { listAllSessions, resolveSessionPath } = await jiti.import("../../lib/ses
 const { getAdditionalAllowedRoots } = await jiti.import("../../lib/allowed-roots.ts");
 
 async function fixture(t) {
-  const dir = await mkdtemp(join(tmpdir(), "wakeup-new-session-"));
+  const dir = await mkdtemp(join(await realpath(tmpdir()), "wakeup-new-session-"));
   const agentDir = join(dir, "agent");
   const cwd = join(dir, "project");
   await mkdir(agentDir);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, realpath, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,7 @@ const skillText = await readFile(join(root, skillPath), "utf8");
 const skillBody = skillText.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim();
 
 async function fixture(t) {
-  const directory = await mkdtemp(join(tmpdir(), "pi-web-wakeup-skill-"));
+  const directory = await mkdtemp(join(await realpath(tmpdir()), "pi-web-wakeup-skill-"));
   const runtime = new WakeupRuntime({
     assertTarget: async () => assert.fail("skill discovery must not schedule timers"),
     append: async () => assert.fail("skill discovery must not write wakeup history"),
@@ -90,7 +90,7 @@ test("SDK discovers the bundled skill, expands its body on demand and avoids dup
 });
 
 test("npm packs the skill and SDK discovery follows the relocated package root, not the session cwd", async t => {
-  const directory = await mkdtemp(join(tmpdir(), "pi-web-wakeup-skill-pack-"));
+  const directory = await mkdtemp(join(await realpath(tmpdir()), "pi-web-wakeup-skill-pack-"));
   const originalCwd = process.cwd();
   t.after(async () => { process.chdir(originalCwd); await rm(directory, { recursive: true, force: true }); });
   const source = join(directory, "source"), artifacts = join(directory, "artifacts"), installed = join(directory, "installed");
