@@ -66,6 +66,7 @@ export function registerManagedGoal(pi) {
       activeInput: channel.activeInput,
       hasChildren: channel.hasChildren,
       childCount: channel.childCount,
+      childUsage: channel.childUsage,
       registerPanel: channel.registerPanel,
       subscribeStop: channel.subscribeStop,
       stopEpoch: () => epoch,

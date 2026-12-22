@@ -1,6 +1,7 @@
 import { budgetLabel, countUsage } from './goal-state.js';
 import { tokenPatch } from './goal-panel.js';
 import { limitsOf } from './goal-v3-state.js';
+import { REVIEW_WORKFLOW } from './goal-review.js';
 
 export const stopText = (text) =>
   /^(?:请|麻烦)?(?:停止|中止|暂停|取消|stop|pause|cancel)(?:当前)?(?:任务|目标|查询|自动推进| goal)?[ 。.!！]*$/iu.test(
@@ -13,7 +14,7 @@ const optOut =
 const deferred =
   /(?:暂缓|暂不处理|(?:明天|以后|稍后|回头|下次)再说|(?:不需要|不要|别|无需|不必|不用|暂不)(?:启动|开|创建|开启|继续)(?=$|[，。；!！,;\s]))/u;
 const opinionOnly =
-  /只读|只审不改|只看不改|(?:只|仅)(?:要|做|需|给|提|看|提供|输出|进行|想要|需要|作|限|供)?(?:一[次轮]|意见|建议|反馈|结论|讨论|参考)|(?:审核|复审|评审)一[次轮](?:即可|就好|就行)/u;
+  /只读|只审不(?:改|修)|只看不改|(?:只|仅)(?:要|做|需|给|提|看|提供|输出|进行|想要|需要|作|限|供)?(?:一[次轮]|(?:审核|评审|复审|审查)?(?:意见|建议|反馈|结论|讨论|参考|报告|结果)|列出(?:发现|问题))|(?:审核|复审|评审)一[次轮](?:即可|就好|就行)/u;
 const noEdit =
   /(?:先不|不需要|不用|不要|无需|不必|别|不|禁止)(?:做任何|做|再|自动)?(?:动手|执行任何|修改|改动|改|写入|修订|调整)(?=$|[，。；!！,;\s]|任何|方案|文档|内容|文件|东西|一处)|不做任何事/u;
 const meta =
@@ -27,7 +28,7 @@ const code = /^(?:代码|改动|变更|修复|PR(?:\s*#?\d+)?|提交|补丁|差�
 const implement =
   /^(?:按(?:照)?(?:此|这个|这份|该|上述|之前的?|这个已确认的|已确认的?)?(?:方案|文档|计划)(?:开始|进行|继续)?(?:实施|执行|落地|做)|开始实施(?:方案)?)吧?$/u;
 
-export function workflowGoal(text, skills) {
+export function workflowGoal(text, skills, contextKind) {
   const request = text.trim();
   if (
     !request ||
@@ -66,9 +67,11 @@ export function workflowGoal(text, skills) {
   const subject = target
     .replace(/^(?:这个|这份|这段|该|上述|当前的?|刚才的?|新的?|最新的?|已有的?|前面的?|上面的?|之前的?)\s*/u, '')
     .replace(/(?:的(?:可行性|合理性|完整性|安全性|正确性|优缺点|细节|边界条件|风险|回滚路径)|(?:有没有|有什么)(?:问题|风险|遗漏|漏洞|缺陷)|是否(?:合理|可行|完整|安全|正确)|吧)$/u, '');
-  const isCode = code.test(subject);
-  if (target && !documentSubject.test(subject) && !isCode) return;
-  if (!isCode && skills.has('plan-review-loop')) return 'plan-review-loop';
+  // For an omitted subject, a caller with resolved conversational context can
+  // identify a code review. An explicit subject always takes precedence.
+  const isCode = code.test(subject) || (!subject && contextKind === 'code');
+  if (subject && !documentSubject.test(subject) && !isCode) return;
+  if (!isCode) return REVIEW_WORKFLOW;
   if (skills.has('toolkit-review')) return 'toolkit-review';
 }
 
@@ -89,6 +92,7 @@ export const businessLimit = (g) => g.limits.some((k) => ['deadline', 'budget', 
 export function summary(g) {
   if (!g || g.status === 'cleared') return '当前没有 Goal。';
   const pending = g.pendingActions.map((a) => a.name || a.id).join('、');
+  const latestReview = g.planReview?.history.at(-1);
   return [
     'Goal · ' + g.status + ' · ' + g.objective,
     deadline(g) + ' · 响应 ' + g.requests + '/' + g.turns + ' · 续跑 ' + g.continuations + '/' + g.rounds,
@@ -101,6 +105,8 @@ export function summary(g) {
       (g.transportMeasured ? g.attempts + '/' + g.turns : '未观测'),
     g.limits.length && '触限 ' + g.limits.join('、'),
     g.progress && '进度 ' + g.progress,
+    latestReview &&
+      `方案审核 ${g.planReview.target} · ${latestReview.version} · ${latestReview.action === 'review' ? `有效发现 ${latestReview.findings} 项` : '已修订，待复审'}`,
     g.items?.length &&
       '必需清单（模型自查）\n' +
         g.items.map((item) => `${item.done ? '[x]' : '[ ]'} ${item.id} · ${item.title}`).join('\n'),
@@ -120,8 +126,14 @@ export function summary(g) {
 }
 const workflowInstructions = new Map([
   [
-    'plan-review-loop',
-    'Read plan-review-loop. Review the plan, revise only as authorized and review again until a full pass has no outstanding findings or a decision is needed. Review alone never authorizes implementation or deployment.',
+    REVIEW_WORKFLOW,
+    [
+      'Run the built-in plan review loop. Use toolkit-review if available and follow a compatible plan-review-loop skill if loaded. Resolve the review target from the conversation.',
+      'A request to review or re-review a plan authorizes the main agent to revise that plan within the stated scope. Read-only, one-off and code-review limits still apply. If the target or authorization is ambiguous, block for clarification. Product implementation, code changes, deployment and publication require separate authorization.',
+      'For the initial plan and every revised version, start a new independent read-only reviewer with the exact current plan and acceptance criteria. Have the reviewer examine the whole plan, prior findings and newly introduced risks. Collect its result, verify each finding and record the actual reviewer session and evidence. If independent review is unavailable, block with the actual reason.',
+      'For each full review call update_goal with review: {action:"review", kind:"file"|"text", target, version, findings, evidence}; findings is the total number of remaining valid findings. Keep kind and target stable. File versions are SHA-256 of current file bytes, text versions identify the actual plan text.',
+      'After revising the plan record review: {action:"revise", kind, target, version, evidence} with the new version, followed by a fresh independent full review of that version. Complete only after the current version has zero valid findings. If a user decision or missing access prevents progress, use update_goal status blocked with the specific reason and preserve review history.',
+    ].join(' '),
   ],
   [
     'toolkit-review',
@@ -150,6 +162,7 @@ export function prompt(g) {
       objective: g.objective,
       checkpoint: g.progress,
       items: g.items ?? [],
+      ...(g.workflow === REVIEW_WORKFLOW ? { planReview: g.planReview ?? null } : {}),
       needsIntegration: !!g.needsIntegration,
       limits: budgetLabel(g),
       deadline: deadline(g),

@@ -1,3 +1,5 @@
+import { reviewBarrier } from './goal-review.js';
+import { delivery } from './goal-delivery.js';
 import { asksUser, businessLimit, meter, prompt, summary } from './goal-v3-policy.js';
 import { limitsOf } from './goal-v3-state.js';
 import { progress, observe } from './goal-v3-evidence.js';
@@ -93,14 +95,6 @@ export function recordedExit(m) {
   const match = /(?:^|\n)Command exited with code ([1-9]\d{0,2})$/.exec(m.content[0].text);
   return !!match && normalExit(Number(match[1]));
 }
-const summaryEntry = (g) => ({
-  type: 'custom_message',
-  customType: 'goal-v3-summary',
-  display: true,
-  details: { goalId: g.id, revision: g.revision },
-  content: summary(g),
-});
-
 // Work admitted by the SDK can outlive a stop. Only an adapter or a terminal receipt
 // clears an uncertain action. Never infer successful execution from a tool name.
 export function installGoalLifecycle(pi, api) {
@@ -176,11 +170,12 @@ export function installGoalLifecycle(pi, api) {
       }
       const outstanding = children(r);
       const integrate = outstanding || r.goal.needsIntegration;
-      if (!integrate && !r.goal.items?.some((item) => !item.done)) r.permitted = complete.id;
+      const barrier = reviewBarrier(r.goal, ctx);
+      if (!integrate && !barrier && !r.goal.items?.some((item) => !item.done)) r.permitted = complete.id;
       else if (businessLimit(counts)) r.final = stop('budget_limited', '本轮额度已用尽。');
       else if (outstanding && !r.goal.needsIntegration && !pi.getActiveTools?.().includes('get_subagent_result'))
         r.final = blocked('还有待核对的子代理结果。');
-      else r.correction = { id: complete.id, reason: integrate ? integration : unfinishedItems };
+      else r.correction = { id: complete.id, reason: integrate ? integration : barrier || unfinishedItems };
     } else if (businessLimit(counts)) r.final = stop('budget_limited', '本轮额度已用尽。');
   });
   listen('tool_call', (e, ctx, r) => {
@@ -197,7 +192,7 @@ export function installGoalLifecycle(pi, api) {
     // End this batch so the SDK drains steering and follow-ups before any stale action.
     // A checklist authored in the same response as collection cannot incorporate that result.
     const premature = r.collecting && r.goal.needsIntegration && e.toolName === 'update_goal' &&
-      e.input?.status === 'active' && e.input.items?.length;
+      e.input?.status === 'active' && (e.input.items?.length || e.input.review);
     const reason = pendingInput(r, ctx) ? '有新输入，本次调用未执行。请先处理新消息。'
       : premature ? integration : r.correction?.reason;
     if (reason) {
@@ -326,7 +321,7 @@ export function installGoalLifecycle(pi, api) {
     if (final) {
       record(r, final.status, final);
       r.revoked = true;
-      return { entries: [...event.entries, summaryEntry(r.goal)] };
+      return { entries: [...event.entries, { type: 'custom_message', ...delivery(r.goal, r.host) }] };
     }
     record(r, 'continue', { ...next, continuations: g.continuations + 1 });
     const instructions = [prompt(r.goal)];

@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { currentGoal, delivery } from './goal-delivery.js';
+import { reviewBarrier, reviewPatch, reviewSchema } from './goal-review.js';
 import { goalView, itemSchema, updateItems, trackTime } from './goal-panel.js';
 import { registerGoal, summary as legacySummary } from './goal.js';
 import { checkedText, snapshot, startBudget, ENTRY, revise } from './goal-state.js';
@@ -262,7 +264,7 @@ export function registerGoalV3(pi, options = {}) {
           throw Error('验收工具必须是已启用的具体业务工具。');
       }
     }
-    return { ...g, checks, panelRevision: g.revision, elapsedMs: 0, activeSince: g.updatedAt };
+    return { ...g, checks, startedAt: g.updatedAt, panelRevision: g.revision, elapsedMs: 0, activeSince: g.updatedAt };
   }
   function verify(g, candidate) {
     const report = options.verify?.({ goal: structuredClone(g), ...candidate });
@@ -367,6 +369,8 @@ export function registerGoalV3(pi, options = {}) {
       (g.deadlineAt !== null && now() >= g.deadlineAt)
     )
       throw Error('验收条件或时限已改变。');
+    const barrier = reviewBarrier(g, ctx);
+    if (barrier) throw Error(barrier);
     const next = state(g, 'complete', {
       ...g.review.candidate,
       status: 'complete',
@@ -375,21 +379,15 @@ export function registerGoalV3(pi, options = {}) {
       reason: '',
     });
     save(next);
-    pi.sendMessage(
-      {
-        customType: 'goal-v3-summary',
-        display: true,
-        content: summary(next),
-        details: { goalId: g.id, revision: next.revision },
-      },
-      { triggerTurn: false },
-    );
+    pi.sendMessage(delivery(next, host), { triggerTurn: false });
     notify(ctx, 'Goal · complete');
   }
   function finish(r) {
     if (r.goal.needsIntegration)
       return { status: 'blocked', reason: '请主代理汇总子任务结果，并用 update_goal 更新主目标验收清单。' };
     try {
+      const barrier = reviewBarrier(r.goal, r.ctx);
+      if (barrier) return { status: 'blocked', reason: barrier };
       const { verdict, version } = verify(r.goal, r.candidate);
       if (verdict.ok)
         return { status: 'complete', ...r.candidate, source: verdict.source, reason: '', review: null };
@@ -588,8 +586,10 @@ export function registerGoalV3(pi, options = {}) {
         if (found.length !== 1) throw Error('无法唯一识别目标。');
         g = found[0];
       }
-      if (cmd.action === 'status')
+      if (cmd.action === 'status') {
+        if (!cmd.id && g && !currentGoal(g, ctx)) return notify(ctx, summary(null));
         return notify(ctx, g?.schema === 3 ? summary(g) + issue(ctx, g) : g ? legacySummary(g) : help);
+      }
       if (g?.schema === 3 && !s.conflict && ['pause', 'clear', 'update'].includes(cmd.action) &&
           (live || !g.pendingActions.length || cmd.action !== 'clear'))
         return control(ctx, g, cmd);
@@ -680,12 +680,12 @@ export function registerGoalV3(pi, options = {}) {
     pi.registerTool({
       ...def,
       ...(def.name === 'update_goal' ? {
-        parameters: { ...def.parameters, properties: { ...def.parameters.properties, items: itemSchema } },
+        parameters: { ...def.parameters, properties: { ...def.parameters.properties, items: itemSchema, review: reviewSchema } },
       } : {}),
       execute: async (id, input, signal, update, ctx) => {
         const s = read(ctx);
         if (collision || child(ctx) || signal?.aborted || s.conflict) throw Error('目标不可用。');
-        if (def.name === 'get_goal') return details(s.selected);
+        if (def.name === 'get_goal') return details(currentGoal(s.selected, ctx));
         if (def.name === 'create_goal' && enabled(ctx)) {
           if (!intent?.allowed || !intent.id || intent.id !== id || unfinished(s.selected) || live ||
               intent.session !== ctx.sessionManager.getSessionId() || intent.epoch !== resolve(ctx).stopEpoch?.())
@@ -707,11 +707,12 @@ export function registerGoalV3(pi, options = {}) {
           throw Error('无有效的运行目标。');
         if (input.status === 'active') {
           const progress = checkedText(input.progress);
+          const review = reviewPatch(live.goal, input, ctx);
           const items = updateItems(live.goal, input);
           const integrated = live.goal.needsIntegration && items.items?.length &&
             !live.host.hasChildren?.() && !live.goal.pendingActions.some(a => a.name === 'Agent');
-          if (progress !== live.goal.progress || Object.keys(items).length)
-            record(live, 'progress', { progress, ...items, ...(integrated ? { needsIntegration: false } : {}) });
+          if (progress !== live.goal.progress || review.planReview || Object.keys(items).length)
+            record(live, 'progress', { progress, ...review, ...items, ...(integrated ? { needsIntegration: false } : {}) });
           return details(live.goal);
         }
         if (!['blocked', 'paused'].includes(input.status)) throw Error('请单独直调 complete_goal。');
@@ -870,7 +871,7 @@ export function registerGoalV3(pi, options = {}) {
     label: '提交 Goal 验收',
     exposure: 'model-only',
     defaultActive: false,
-    description: 'Submit the final user-facing result and verifiable evidence as the only tool call. After delegation, collect all reports and call update_goal with progress and the full items checklist before submitting.',
+    description: 'Write the final answer to the user in result, including changes, verification and limitations. The host appends timing and token totals. Submit this answer and evidence as the only tool call. After delegation, collect all reports and call update_goal with progress and the full items checklist before submitting.',
     parameters: {
       type: 'object',
       properties: {

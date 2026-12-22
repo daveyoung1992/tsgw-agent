@@ -1,4 +1,5 @@
 import { validateItems } from './goal-panel.js';
+import { validateReview } from './goal-review.js';
 import {
   ENTRY,
   budgetUsed,
@@ -135,6 +136,7 @@ function validate(g, type) {
       (g.review !== null && !record(g.review))
     )
       throw Error('Goal v3 状态异常。');
+    validateReview(g);
     const items = validateItems(g.items);
     if (g.status === 'complete' && (g.needsIntegration || items.some((item) => !item.done)))
       throw Error('必需清单尚未完成。');
@@ -253,7 +255,11 @@ export function reviseV3(g, cmd, now = Date.now()) {
   }
   if (action === 'clear') {
     if (id !== undefined && id !== g.id) throw Error('目标 ID 不匹配。');
-    return change('cleared', { status: 'cleared', review: null });
+    return change('cleared', {
+      status: 'cleared',
+      review: null,
+      ...(g.planReview === undefined ? {} : { planReview: null }),
+    });
   }
   if (action === 'pause') return change('pause', { status: 'paused', reason: '用户暂停', review: null });
   if (action === 'update') {
@@ -270,6 +276,7 @@ export function reviseV3(g, cmd, now = Date.now()) {
       stalls: 0,
       observations: null,
       review: null,
+      ...(g.planReview === undefined ? {} : { planReview: null }),
       result: '',
       evidence: '',
     });

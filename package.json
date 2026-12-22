@@ -1,6 +1,6 @@
 {
   "name": "@youngwawapro/pi-agent-router",
-  "version": "0.16.2",
+  "version": "0.17.0",
   "type": "module",
   "description": "Shared Pi skills, orchestration, diagnostics and optional subagent model routing",
   "keywords": [
@@ -117,7 +117,9 @@
     "src/core/discussion-team.js",
     "src/core/discussion.js",
     "src/core/goal-bridge.js",
+    "src/core/goal-delivery.js",
     "src/core/goal-panel.js",
+    "src/core/goal-review.js",
     "src/core/goal-state.js",
     "src/core/goal-v3-evidence.js",
     "src/core/goal-v3-host.js",
