@@ -29,6 +29,18 @@ function discardCandidate(r) {
   r.candidate = undefined;
 }
 
+// The sandbox itself has terminated. A rejected progress update cannot undo
+// completed calls, and never settles any separately tracked nested write.
+export function stoppedProgress(result, id) {
+  const calls = result?.details?.calls;
+  if (!Array.isArray(calls) || !calls.length || !Array.isArray(result.content)) return false;
+  const last = calls.at(-1);
+  return last?.name === 'update_goal' && last.status === 'error' &&
+    calls.every((c, i) => c?.id === id + '/' + (i + 1) && (i === calls.length - 1 || c.status === 'ok')) &&
+    result.content.some(c => c?.type === 'text' && typeof c.text === 'string' &&
+      c.text.includes('Script error:\nError: 目标已停止或正在结算。\n'));
+}
+
 // SDK validation runs before tool_call. Never accept a similar error from an admitted write.
 function safeFailure(e, output, action, deferred) {
   const name = e.toolName;
@@ -239,7 +251,8 @@ export function installGoalLifecycle(pi, api) {
         safeFailure(e, output, action, r.deferred) ||
         (command && testFailure(command, output)));
     // Cancellation is not evidence that a previously admitted write did not occur.
-    const unresolved = action && (facts?.uncertain || (error && !expected && !denied));
+    const stopped = r.revoked && action?.name === 'codemode' && stoppedProgress(e.result, e.toolCallId);
+    const unresolved = action && (facts?.uncertain || (error && !expected && !denied && !stopped));
     if (action && !unresolved) {
       record(r, 'receipt', { pendingActions: r.goal.pendingActions.filter((a) => a.id !== e.toolCallId) });
     }
@@ -268,6 +281,12 @@ export function installGoalLifecycle(pi, api) {
     const counts = meter(r.goal, msg, r.raw, now());
     r.raw = undefined;
     record(r, 'usage', counts);
+    // Nested tools can end the sandbox with an error instead of the SDK's
+    // terminate flag. Stop at the batch boundary, after its receipts are in.
+    if (r.revoked && msg.stopReason === 'toolUse' && !pendingInput(r, ctx, event)) {
+      ctx.abort();
+      return;
+    }
     if (r.revoked || msg.stopReason === 'aborted' || !open(r, ctx)) return;
     if (msg.stopReason === 'error') {
       halt(r, businessLimit(counts) ? 'budget_limited' : 'blocked', '模型请求失败，请核对。');
