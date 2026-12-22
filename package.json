@@ -1,6 +1,6 @@
 {
   "name": "@youngwawapro/pi-agent-router",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "type": "module",
   "description": "Shared Pi skills, orchestration, diagnostics and optional subagent model routing",
   "keywords": [
@@ -38,7 +38,8 @@
     "toolkit-database",
     "toolkit-containers",
     "toolkit-testing",
-    "toolkit-codemode"
+    "toolkit-codemode",
+    "toolkit-cron"
   ],
   "toolkitProfileRenderer": "src/core/agents.js",
   "peerDependencies": {
@@ -88,6 +89,7 @@
     "skills/toolkit-frontend/SKILL.md",
     "skills/toolkit-git-commit/SKILL.md",
     "skills/toolkit-git-commit/scripts/discover-repos.mjs",
+    "skills/toolkit-cron/SKILL.md",
     "skills/toolkit-github/SKILL.md",
     "skills/toolkit-gitlab/SKILL.md",
     "skills/toolkit-go-check/SKILL.md",
@@ -107,6 +109,11 @@
     "src/core/agent-diagnostics.js",
     "src/core/agents.js",
     "src/core/config.js",
+    "src/core/cron/server.js",
+    "src/core/cron/engine.js",
+    "src/core/cron/extension.js",
+    "src/core/cron/policy.js",
+    "src/core/cron/probe.js",
     "src/core/context.js",
     "src/core/discussion-controller.js",
     "src/core/discussion-exchange.js",

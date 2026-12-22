@@ -1,6 +1,6 @@
 # Router 周期任务实施方案
 
-方案已完成设计复审，待 P0 验证。本文是实施与验收的统一入口，尚未编写功能代码、创建任务或部署。以 `pi-router` 和 `tsgw` 的已提交源码为准。实施前核对两边提交及干净工作区。文中新增路径、协议和默认值均为提案。
+首版已在 Router `225b740` 与 Web `3932823b` 的干净工作区上实施，处于本地验收阶段，尚未发布或启用生产任务。本文记录设计与验收边界。实例配置详见 [Cron 授权目录](cron-config.md)，操作说明见 [周期检查技能](../skills/toolkit-cron/SKILL.md)。P5 为后续扩展。
 
 ## 1. 交付目标与范围
 
@@ -28,7 +28,7 @@ Router 拥有任务定义、调度、执行策略、状态库、告警决策、�
 | Web `tsgw/cron/` | 新增 `server.ts`、会话适配器、能力桥、浏览器入口 `index.ts`、界面、测试和 `AGENTS.md`。在 `tsgw/AGENTS.md` 登记外部改动。Node 模块不进入浏览器构建。 |
 | Web `tsgw/wakeups/new-session.ts`、`host.ts`、`lib/agent-session-wrapper.ts` | 提取普通会话创建、所有者访问、持久化和事件观察的公共能力。保留唤醒的 `triggerTurn: true`、只执行一次及目标丢失处理。Cron 单独处理重建和无推理通知。 |
 
-宿主调用 `startCron({protocol:1, agentDir, instanceId, capabilities, clock})`，取得 管理接口 `listNotices/markSeen/health/list/get/create/update/pause/resume/runNow/preview/rebind/resolveDelivery/remove/history` 和仅供宿主使用的 `beginDrain/drainStatus/endDrain/stop`。Web API 和会话桥调用同一对象。Node 进程内按规范化状态目录使用全局单例，跨进程使用独占锁，所有写入都由唯一所有者串行提交。非所有者通过经认证的本机宿主接口转交请求，无法转交时仅允许带时间戳的只读查询，写入返回 503。更新器只向宿主请求维护，不能直接写状态或取得调度锁。旧宿主、旧 Router、模块关闭或协议不匹配时拒绝写入并显示原因，不能影响主聊天启动。第一阶段须用真实打包的 Web 验证启动与路由进程共享运行时，否则先解决接口转发再实施管理功能。
+宿主调用 `startCron({agentDir, createEngine, capabilities, clock})`，先核对模块导出的 `protocol === 1`。实例身份由状态目录和运行时 ID 确定。通过 `call` 分派管理接口 `listNotices/markSeen/health/list/get/create/update/pause/resume/runNow/preview/rebind/resolveDelivery/remove/history` 和仅供宿主使用的 `beginDrain/drainStatus/endDrain/stop`。Web API 和会话桥调用同一对象。Node 进程内按规范化状态目录使用全局单例，跨进程使用独占锁，所有写入都由唯一所有者串行提交。非所有者通过经认证的本机宿主接口转交请求，无法转交时写入返回 503，配置有效的页面显示调度异常，无法确认的空列表不代表任务已删除。更新器只向宿主请求维护，不能直接写状态或取得调度锁。旧宿主、旧 Router、模块关闭或协议不匹配时拒绝写入并显示原因，不能影响主聊天启动。第一阶段须用真实打包的 Web 验证启动与路由进程共享运行时，否则先解决接口转发再实施管理功能。
 
 旧 `parseToolkit` 对未知模块字段会关闭整套工具，因此将开关、并发限制、项目和检查注册表独立放在 `getAgentDir()/pi-toolkit-cron.json`，按 `schemaVersion: 1`、`enabled`、`maxConcurrency`、`projects`、`origins`、`probes` 严格解析。文件缺失时关闭，格式错误只暂停 Cron，主工具配置无效时也不运行 Cron。项目文件不能覆盖。管理页只维护任务，探测目录由实例管理员配置。受管安装器禁止新增任意 manifest 字段、运行依赖和 JS 内的硬编码网址，首版使用 Node 内置能力及固定包内入口，不改安装器信任范围。
 
@@ -51,6 +51,7 @@ Router 拥有任务定义、调度、执行策略、状态库、告警决策、�
 ```json
 {
   "name": "服务可用性",
+  "projectId": "ops",
   "schedule": {"kind": "interval", "seconds": 600},
   "executor": {"kind": "probe", "ref": "service-health", "timeoutSeconds": 20},
   "policy": {"notify": "on_change", "recovery": false, "repeatAfterSeconds": null},
@@ -68,7 +69,7 @@ Router 拥有任务定义、调度、执行策略、状态库、告警决策、�
 
 ## 4. 执行与静默判定
 
-第一版用实例管理的检查目录。初始提供 HTTP 健康探测，注册项定义目标、允许的方法、成功状态码、可选响应字段及超时。配置页只能选择授权项。对尚未注册的服务，允许在管理员预授权的服务范围内由对话或页面补齐相对路径、期望状态和检查间隔，校验通过后与任务原子保存。超出范围时明确列出待注册项，不擅自执行模型生成的命令。禁重定向或逐跳重验，限制响应大小，校验证书与目标地址范围，凭据只按引用注入。对话和 UI 不能借检查接口访问任意主机或读取任意路径。
+第一版用实例管理的检查目录。初始提供 HTTP 健康探测，注册项定义目标、允许的方法、成功状态码、可选响应字段及超时。配置页只能选择授权项。检查路径和期望状态由管理员注册。对话和页面选择授权项并设置间隔。超出范围时明确列出待注册项，不擅自执行模型生成的命令。禁重定向，限制响应大小，校验证书与目标地址范围。首版限无需认证的健康端点。对话和 UI 不能借检查接口访问任意主机或读取任意路径。
 
 实例配置样例如下。`projectId` 由已授权项目目录映射，`originRef` 由同一文件中管理员维护的 `origins` 解析为唯一协议、主机、端口和许可地址范围，禁止请求体覆盖。下例仅示意，具体目录和服务名称留在实例侧。
 
@@ -133,14 +134,13 @@ Web 的唤醒入口增加“定时任务”标签，独立于当前选中会话�
 
 | 接口 | 约束 |
 |---|---|
-| `GET /api/tsgw/cron`、`GET /api/tsgw/cron/{id}`、`GET /api/tsgw/cron/{id}/runs` | 返回模块健康、能力、分页任务或运行摘要，读取不加载聊天。 |
-| `POST /api/tsgw/cron`、`PATCH /api/tsgw/cron/{id}`、`DELETE /api/tsgw/cron/{id}` | 创建、编辑、删除。变更带请求幂等键，已有对象带预期版本。重复同键同参数返回原回执，同键异参拒绝。 |
-| `POST /api/tsgw/cron/{id}/{action}` | `pause/resume/run/preview/rebind/resolve-delivery` 分别调用 `pause/resume/runNow/preview/rebind/resolveDelivery`。预览不写业务状态，执行同等权限、并发和超时限制。 |
-| `POST /api/tsgw/cron/preview` | 新建前调用 `preview` 校验并试跑草稿，不要求已有任务 ID，不创建任务或通知。 |
-| `GET /api/tsgw/cron/notices`、`POST /api/tsgw/cron/seen` | 宿主通过专用 `listNotices/markSeen` 读未读、未决和检查缺口，按会话序号或缺口 ID 确认。已读不关闭未知投递。 |
-| `/cron`、`cron_list/get/create/update/pause/resume/run/remove` | 普通父会话命令和工具复用服务层，提供帮助与结构化错误。只在明确要求重复执行时创建，单次仍用 Wakeup。工具不能自行伪造来源会话或执行权限。 |
+| `GET /api/tsgw/cron?action=…` | `list/get/health/history/listNotices`。单任务查询加 `id`。读取不加载聊天，历史每任务最近 100 条。 |
+| `POST /api/tsgw/cron` | 同源 JSON，带 `X-Pi-Cron: 1`、`action`、`requestId`。`create/update/remove/pause/resume/runNow/rebind/resolveDelivery`，已有任务变更带 `id` 和 `revision`。同键同参数返回原回执，同键异参拒绝。 |
+| `preview` | 传已有任务 ID 或完整草稿。实际探测，不创建任务、改变业务状态或投递。 |
+| `markSeen` | 按 `sessionId` 和 `seenSeq` 确认已查看通知，或按 `gapId` 确认检查缺口。已读不关闭未知投递。 |
+| `/cron` 及 13 个 `cron_*` 工具 | 普通父会话使用当前项目权限，工具不能自行伪造来源。`cron_run` 映射到 `runNow`，`cron_resolve_delivery` 映射到 `resolveDelivery`。 |
 
-所有 API 复用 Web 身份验证，写操作校验同源、防跨站请求、请求大小和字段白名单。无权限返回 403，版本或忙碌冲突 409，参数错误 400，服务不可写 503。失败回执不得宣称已安排。管理操作记脱敏审计。建议增加 `skills/toolkit-cron/SKILL.md` 并更新技能及打包清单，说明费用、停机和通知边界。
+所有 API 复用 Web 身份验证，写操作校验同源、防跨站请求、请求大小和字段白名单。无权限返回 403，版本或忙碌冲突 409，参数错误 400，服务不可写 503。失败回执不得宣称已安排。管理操作记脱敏审计。已增加 `skills/toolkit-cron/SKILL.md` 并更新技能及打包清单，说明费用、停机和通知边界。
 
 ## 7. 后续扩展
 
@@ -176,7 +176,21 @@ Web 的唤醒入口增加“定时任务”标签，独立于当前选中会话�
 4. **R4** 双标签页并发改动、重复点击、预览、手动运行、暂停中断点、删除冲突、异常核实、失锁、磁盘满、损坏快照、跨站写入和未授权检查。对照实际文件确认没有凭据与原始响应。将测试容量调低，验证未知项和未读达到上限时有可见告警、证据不丢，核实清理后能恢复且旧已读回执不误清新通知。验证积压上限和写盘延迟。目标离线 30 分钟后恢复，原会话自动收到一次通知。在临时实例破坏状态库后验证独立停检横幅和日志，确认没有绕过状态库的会话投递。用新增授权服务完成配置校验、热加载、对话创建和撤销授权，验证越权路径拒绝。
 5. **R5** 新旧两包四种组合，功能关闭后旧唤醒正常，Goal、MCP、角色和会话重载无回归。隔离环境无浏览器连接连续运行至少三个真实十分钟周期，中间切换服务健康状态和重启宿主，记录实际触发时间、会话 ID、投递 ID、调用计数与脱敏截图。
 
-验证入口为 Router `node --test test/*.test.js test/goal-v3/*.test.js`、受管更新器的隔离 SDK 探针 及拟新增的 `node --test test/cron*.test.js`。Web 在隔离工作区运行 `node_modules/.bin/tsc --noEmit`、`npm run lint`、`npm test` 和拟新增的 `tsgw/cron/e2e.mjs`。使用临时 agentDir、临时项目、模拟模型和可控服务，禁止触碰真实唤醒清单。测试名、命令、版本、通过及未验证项在本节后追加实施记录。
+验证入口为 Router `node --test test/*.test.js test/goal-v3/*.test.js`、受管更新器的隔离 SDK 探针及 `node --test test/cron*.test.js`。Web 在隔离工作区运行 `node_modules/.bin/tsc --noEmit`、`npm run lint`、`npm test` 和 `tsgw/cron/e2e.mjs`。使用临时 agentDir、临时项目、模拟模型和可控服务，禁止触碰真实唤醒清单。测试名、命令、版本、通过及未验证项在本节后追加实施记录。
+
+### 首版实施记录
+
+- P0 使用真实 SDK、临时会话和模拟模型。覆盖三态查找、进程中断、未读重登、回执不明、离线和忙时投递。隔离 Next 生产构建的早期原型使用测试执行器实测了超过 90 秒的维护窗口。
+- P1 使用内置模块。`src/core/cron/server.js` 管理生命周期和快照，`engine.js` 管理任务及通知队列，`probe.js` 实现授权与探测，`policy.js` 实现时刻计算和故障策略。可控时钟验证 30 天共 4320 次到期。暂时无法读取配置时暂停执行，配置恢复且摘要一致后继续；明确撤销授权或改变定义会暂停受影响任务，重新核对、保存、恢复后才会执行。
+- P2/P3 使用 Web 宿主的 `tsgw/cron` 适配器。接管要求持有目录锁且旧写入进程已结束或清空，SDK 超时后仍计入在途。普通会话通过事件总线调用服务，Web 顶栏采用独立的定时任务入口。未读计数显示在全局入口，需查看原消息并明确确认；不会因打开会话误清。首版保留原始会话分支，原会话不能确认时展示积压。
+- P4 本地验证了真实归档组合、命令、桌面端创建、手机宽度重新登录、通知确认、恢复复用和更新器维护协议。真实发布、生产首次启用、付费模型和外部推送均未执行。已验证的范围与复跑入口见 Web `tsgw/cron/AGENTS.md`。P5 不在首版内。
+
+### 2026-12-22 本地验收结果
+
+- Router 全量 293 项通过，Web 4842 项通过、4 项跳过、0 失败。跳过项为 Windows 路径、Windows junction、PowerShell 和可选压力测试。另有受管升级器 34 项、归档与安装 13 项通过。Web 类型检查和定向 lint 通过。
+- 早期隔离候选的三次真实十分钟探测在 UTC 08:33:56.734、08:43:56.767、08:53:57.280 分别得到 200、503、200。第二次后重启，未读数依次为 0、1、2，告警与恢复共用会话，三次均无积压。
+- 后续修订了所有权保护、迟到写入和积压去重。最终本地候选以 60 秒间隔复验三次，另在解包的 Next 生产构建上通过浏览器创建和定时触发，UTC 08:50:32、08:51:32、08:52:32 得到 200、503、200。故障中追加一次立即检查仍只有一条告警。关页、重启和手机宽度重登后可读取原消息并确认，恢复写入同一会话。十分钟长测与最终候选的短测分开记录。
+- 以上只涉及本地合成服务和临时用户目录。旧版对照来自 npm，候选包来自本机隔离构建，未走发布工作流，未切换任何运行实例。
 
 ## 9. 发布与回退
 

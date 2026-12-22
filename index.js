@@ -3,6 +3,7 @@ import { getCurrentSystemMessage, getSystemMessageText, getSupportedThinkingLeve
 import { join } from 'node:path';
 import { register } from './src/extension.js';
 import { registerAgents, roleOverridden } from './src/core/agent-diagnostics.js';
+import { registerCron } from './src/core/cron/extension.js';
 import { registerManagedGoal } from './src/core/goal-bridge.js';
 import { registerContext } from './src/core/context.js';
 import { registerMcp } from './src/core/mcp.js';
@@ -16,6 +17,7 @@ export default function agentRouter(pi) {
   const routerFile = join(dir, 'agent-router.json');
   registerToolkit(pi, options, routerFile);
   registerAgents(pi, dir);
+  if (options.status !== 'invalid') registerCron(pi, dir);
   if (options.modules.goal) registerManagedGoal(pi);
   if (options.modules.context) registerContext(pi, { getCurrentSystemMessage, getSystemMessageText });
   if (options.modules.mcp) registerMcp(pi, dir, piSdk.getPackageDir);
