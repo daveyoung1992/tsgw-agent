@@ -6,7 +6,7 @@ import { V3, limitsOf, parse, readBranch, reviseV3 } from './goal-v3-state.js';
 import { prompt, stopText, summary, workflowGoal } from './goal-v3-policy.js';
 import { validateChecks, assess } from './goal-v3-evidence.js';
 import { createGoalHost } from './goal-v3-host.js';
-import { installGoalLifecycle, stoppedProgress } from './goal-v3-lifecycle.js';
+import { installGoalLifecycle, stoppedProgress, recordedExit } from './goal-v3-lifecycle.js';
 
 const time = { now: Date.now, monotonic: () => performance.now(), setTimeout, clearTimeout };
 const names = ['get_goal', 'update_goal', 'complete_goal'];
@@ -543,6 +543,19 @@ export function registerGoalV3(pi, options = {}) {
     }
     return false;
   }
+  function settledShell(ctx, g) {
+    if (g.status !== 'blocked' || g.reason !== '动作结果未知，核对后再恢复。' ||
+        g.pendingActions.length !== 1 || g.pendingActions[0].name !== 'bash') return false;
+    const { id } = g.pendingActions[0];
+    let admitted = false;
+    for (const entry of branch(ctx)) {
+      if (entry.customType === V3 && entry.data?.id === g.id && entry.data.event === 'pending' &&
+          entry.data.pendingActions?.some(a => a.id === id && a.name === 'bash')) admitted = true;
+      if (admitted && entry.type === 'message' && entry.message?.toolCallId === id)
+        return recordedExit(entry.message);
+    }
+    return false;
+  }
   async function command(args, ctx, legacy, panelCommand) {
     discardIntent();
     try {
@@ -644,7 +657,7 @@ export function registerGoalV3(pi, options = {}) {
         return legacy(args, ctx);
       }
       if (g.pendingActions.length && ['resume', 'clear'].includes(cmd.action)) {
-        if (!settledSandbox(ctx, g) && options.reconciled?.(structuredClone(g)) !== true)
+        if (!settledSandbox(ctx, g) && !settledShell(ctx, g) && options.reconciled?.(structuredClone(g)) !== true)
           throw Error('请先核实未决动作，再运行 /goal reconcile ' + g.id);
         g = { ...g, pendingActions: [] };
       }

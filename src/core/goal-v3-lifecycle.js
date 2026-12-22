@@ -72,27 +72,26 @@ function safeFailure(e, output, action, deferred) {
   );
 }
 
-// Recognise a failing assertion, never a bare exit code, timeout or arbitrary shell script.
-// This allows a repair loop. Only a trusted domain adapter can award progress for it.
-const singleTest = /^(?:node --test|npm test|python3 -m pytest|pytest)(?: [\w./=@:-]+)*$/;
-export function testFailure(command, output) {
-  if (!singleTest.test(command) || !/Command exited with code 1\s*$/.test(output)) return false;
-  if (
-    /timed? ?out|signal|cancelled [1-9]|uncaughtException|internal error|not found|permission denied/i.test(
-      output,
-    )
-  )
-    return false;
-  if (command.startsWith('node ') || command.startsWith('npm ')) {
-    return (
-      /(?:ERR_ASSERTION|AssertionError)/.test(output) && /(?:^|\n)(?:#|ℹ) fail [1-9]\d*(?:\s|$)/u.test(output)
-    );
-  }
-  return (
-    /(?:AssertionError|E +assert )/.test(output) &&
-    /[1-9]\d* failed/.test(output) &&
-    !/\d+ errors?/.test(output)
-  );
+// SDK execution errors (exceptions, cancellation) set the event flag only.
+// A tool may instead return its own negative result, which the model can inspect.
+const normalExit = code => Number.isInteger(code) && code > 0 && code < 128;
+const interrupted = /\b(?:aborted|cancelled|canceled|timed? ?out|timeout|interrupted)\b|中断|取消|超时|等待用户|需要确认/i;
+export function returnedFailure(name, result) {
+  if (result?.isError !== true || result.terminate || control.has(name) || name === 'codemode') return false;
+  // A signal-killed shell also returns a numeric status (128 + signal).
+  if (name === 'bash') return normalExit(result.structuredContent?.exit_code);
+  return Array.isArray(result.content) && result.content.some(p => p?.type === 'text' && p.text?.trim()) &&
+    !interrupted.test(JSON.stringify([result.content, result.details?.status, result.structuredContent?.status]));
+}
+
+// Pi persisted the Bash footer but not structuredContent. Thrown SDK errors
+// have details: {}. Require the terminal footer and an actual recorded duration.
+export function recordedExit(m) {
+  if (m?.role !== 'toolResult' || m.toolName !== 'bash' || !m.isError || m.details !== undefined ||
+      !Number.isFinite(m.durationMs) || m.durationMs < 0 || !Array.isArray(m.content) ||
+      m.content.length !== 1 || m.content[0]?.type !== 'text') return false;
+  const match = /(?:^|\n)Command exited with code ([1-9]\d{0,2})$/.exec(m.content[0].text);
+  return !!match && normalExit(Number(match[1]));
 }
 const summaryEntry = (g) => ({
   type: 'custom_message',
@@ -215,10 +214,6 @@ export function installGoalLifecycle(pi, api) {
     if (!readOnly.has(e.toolName)) {
       if (r.goal.pendingActions.length >= 128) throw Error('未决动作过多。');
       const action = { name: e.toolName, id: e.toolCallId };
-      if (e.toolName === 'bash' && typeof e.input?.command === 'string' && singleTest.test(e.input.command)) {
-        r.testCommands ??= new Map();
-        r.testCommands.set(e.toolCallId, e.input.command);
-      }
       if (!admit(r, action, ctx)) return deny('未能确认操作记录，已停止。');
     }
   });
@@ -236,8 +231,7 @@ export function installGoalLifecycle(pi, api) {
     ) receivedReport(r, e.result.details);
     const facts = !r.revoked && !isControl ? inspect(r, e) : null;
     const denied = error && refused.test(JSON.stringify(e.result?.content ?? ''));
-    const command = r.testCommands?.get(e.toolCallId);
-    r.testCommands?.delete(e.toolCallId);
+    const returned = error && !denied && returnedFailure(e.toolName, e.result);
     const output =
       e.result?.content
         ?.filter?.((part) => part.type === 'text')
@@ -246,10 +240,8 @@ export function installGoalLifecycle(pi, api) {
     const expected =
       error &&
       !denied &&
-      !r.revoked &&
-      (facts?.expectedFailure === true ||
-        safeFailure(e, output, action, r.deferred) ||
-        (command && testFailure(command, output)));
+      (returned || (!r.revoked && (facts?.expectedFailure === true ||
+        safeFailure(e, output, action, r.deferred))));
     // Cancellation is not evidence that a previously admitted write did not occur.
     const stopped = r.revoked && action?.name === 'codemode' && stoppedProgress(e.result, e.toolCallId);
     const unresolved = action && (facts?.uncertain || (error && !expected && !denied && !stopped));
@@ -267,7 +259,8 @@ export function installGoalLifecycle(pi, api) {
     ) {
       record(r, 'tool_verified', { receipts: [...(r.goal.receipts ?? []), receipt] });
     }
-    if (unresolved || facts?.uncertain) r.final = blocked('动作结果未知，核对后再恢复。');
+    if (facts?.uncertain) r.final = blocked('工具报告动作结果不确定，核对后再恢复。');
+    else if (unresolved) r.final = blocked('动作结果未知，核对后再恢复。');
     else if (error && !expected && !r.final)
       r.final = blocked(denied ? '操作未获授权。' : '工具调用异常，请先核对结果。');
     if (facts?.observations !== undefined) {
