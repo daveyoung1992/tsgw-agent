@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadToolkit } from '../config.js';
+import { cronNotion } from '../mcp.js';
 import { loadConfig, resolveProbe, runProbe } from './probe.js';
 import { claim, observe, delivered, replacement } from './policy.js';
 
@@ -35,7 +36,7 @@ function keys(value, allowed) {
   requireThat(Object.keys(value).every((k) => allowed.split(' ').includes(k)));
 }
 function summarize(t) {
-  const { intent, rootIdentity, configDigest, closedIncidents, ...data } = t;
+  const { intent, rootIdentity, configDigest, closedIncidents, checkpoint, actions, noticeHashes, ...data } = t;
   return structuredClone(data);
 }
 function initial(notices) {
@@ -122,7 +123,63 @@ export function createEngine({ agentDir, directory, active, writable = active, c
       throw Object.assign(new Error('Storage paused'), { status: 503 });
     }
   }
+  const agentEnabled = () => Boolean(config && typeof capabilities.runAgent === 'function');
+  const digest = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
+  const projectKey = (cwd) => 'agent:' + digest(cwd).slice(0, 24);
+  async function projects(source) {
+    const list = Object.entries(config?.projects || {})
+      .filter(([, p]) => !source || p.cwd === source.cwd)
+      .map(([id, p]) => ({ id, cwd: p.cwd, probes: p.probes }));
+    if (!agentEnabled()) return list;
+    const paths = new Set(list.map((p) => p.cwd));
+    const extra = source ? [source.cwd] : ((await capabilities.projectPaths?.().catch(() => [])) ?? []);
+    for (const cwd of [...db.tasks.filter((t) => visible(t, source)).map((t) => t.cwd), ...extra]) {
+      if (!cwd || paths.has(cwd)) continue;
+      try {
+        if (realpathSync(cwd) !== cwd || !statSync(cwd).isDirectory()) continue;
+        paths.add(cwd);
+        list.push({ id: projectKey(cwd), cwd, probes: [] });
+      } catch {
+        /* An unavailable project must not hide healthy projects. */
+      }
+    }
+    return list;
+  }
   function resolve(t) {
+    if (t.executor?.kind === 'agent') {
+      requireThat(agentEnabled() && realpathSync(t.cwd) === t.cwd, 403);
+      const st = statSync(t.cwd);
+      requireThat(
+        st.isDirectory() && (t.projectId === projectKey(t.cwd) || config.projects[t.projectId]?.cwd === t.cwd),
+        403,
+      );
+      const e = t.executor;
+      keys(e, 'kind prompt model githubRepo notionPages allowReplies');
+      requireThat(
+        typeof e.prompt === 'string' && e.prompt.trim() && e.prompt.length <= 4000 && !e.prompt.includes('\0'),
+      );
+      requireThat(
+        e.model === undefined || (typeof e.model === 'string' && /^[\w.-]+\/[\w./:-]{1,160}$/.test(e.model)),
+      );
+      requireThat(
+        e.githubRepo === undefined ||
+          (typeof e.githubRepo === 'string' &&
+            /^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_.-]{1,100}$/.test(e.githubRepo) &&
+            !/\/\.{1,2}$/.test(e.githubRepo)),
+      );
+      requireThat(
+        e.notionPages === undefined ||
+          (Array.isArray(e.notionPages) &&
+            e.notionPages.length <= 8 &&
+            e.notionPages.every(
+              (p) =>
+                typeof p === 'string' && /^(?:[a-f0-9]{32}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i.test(p),
+            )),
+      );
+      requireThat(e.allowReplies === undefined || typeof e.allowReplies === 'boolean');
+      requireThat(!e.allowReplies || e.githubRepo || e.notionPages?.length);
+      return { digest: digest([t.cwd, st.dev, st.ino, e]) };
+    }
     requireThat(config && Object.hasOwn(config.projects, t.projectId), 403);
     const project = config.projects[t.projectId];
     requireThat(realpathSync(project.cwd) === t.cwd, 403);
@@ -215,7 +272,8 @@ export function createEngine({ agentDir, directory, active, writable = active, c
     }
   }
   function record(t, run, outcome) {
-    const row = { ...run, ...outcome, finishedAt: clock() };
+    const { checkpoint, notice, ...summary } = outcome;
+    const row = { ...run, ...summary, finishedAt: clock() };
     row.durationMs = row.finishedAt - run.startedAt;
     t.running = null;
     t.lastRun = row;
@@ -225,11 +283,29 @@ export function createEngine({ agentDir, directory, active, writable = active, c
       const events = observe(t, row);
       if (row.result === 'healthy') {
         for (const d of db.pending) {
-          if (d.taskId !== t.id || d.state !== 'pending' || d.recoveredAt || d.kind === 'recovery') continue;
+          if (
+            d.taskId !== t.id ||
+            d.state !== 'pending' ||
+            d.recoveredAt ||
+            d.kind === 'recovery' ||
+            d.kind === 'agent'
+          )
+            continue;
           d.recoveredAt = row.finishedAt;
           d.content += ` · 已于 ${new Date(row.finishedAt).toISOString()} 恢复`;
           const i = events.findIndex((e) => e.kind === 'recovery' && e.incidentId === d.incidentId);
           if (i >= 0) events.splice(i, 1);
+        }
+      }
+      if (t.executor.kind === 'agent' && row.result === 'healthy') {
+        if (checkpoint !== undefined) t.checkpoint = checkpoint;
+        if (notice) {
+          const key = digest(notice.trim());
+          if (!t.noticeHashes?.includes(key)) {
+            events.push({ kind: 'agent', incidentId: row.runId, content: t.name + ' · ' + notice.trim() });
+            t.noticeHashes = [key, ...(t.noticeHashes || [])].slice(0, 100);
+            row.notified = true;
+          }
         }
       }
       add(t, row.runId, events);
@@ -247,6 +323,80 @@ export function createEngine({ agentDir, directory, active, writable = active, c
       ...slot,
     };
   }
+  async function agent(t, controller) {
+    const runId = t.running.runId;
+    const timeout = setTimeout(() => controller.abort(), 120000);
+    let reservations = 0;
+    try {
+      const result = await capabilities.runAgent(
+        {
+          cwd: t.cwd,
+          runId,
+          executor: structuredClone(t.executor),
+          checkpoint: t.checkpoint,
+          actions: [...(t.actions || [])],
+          async notion(tool, args, signal) {
+            const page = String(args.page_id ?? '')
+              .replaceAll('-', '')
+              .toLowerCase();
+            requireThat(
+              writable() &&
+                t.running?.runId === runId &&
+                !controller.signal.aborted &&
+                loadToolkit(agentDir).modules.mcp &&
+                t.executor.notionPages?.some((id) => id.replaceAll('-', '').toLowerCase() === page),
+              403,
+            );
+            if (tool === 'notion-create-comment')
+              requireThat(
+                t.enabled && t.executor.allowReplies === true && args.reply_to_comment_id && !args.discussion_id,
+                403,
+              );
+            return cronNotion(
+              agentDir,
+              capabilities.getPackageDir,
+              tool,
+              args,
+              AbortSignal.any([controller.signal, signal]),
+            );
+          },
+          reserve(key) {
+            requireThat(
+              writable() &&
+                !controller.signal.aborted &&
+                t.running?.runId === runId &&
+                t.enabled &&
+                t.executor.allowReplies === true &&
+                resolve(t).digest === t.configDigest,
+              403,
+            );
+            requireThat(typeof key === 'string' && key.length > 0 && key.length <= 256);
+            const ledger = (t.actions ??= []);
+            requireThat(!ledger.includes(key) && ledger.length < 4096 && ++reservations <= 5, 409);
+            ledger.push(key);
+            save();
+          },
+        },
+        controller.signal,
+      );
+      requireThat(!controller.signal.aborted && ['healthy', 'error'].includes(result.result));
+      requireThat(typeof result.reason === 'string' && /^[a-z0-9_]{1,80}$/.test(result.reason));
+      for (const k of ['checkpoint', 'notice'])
+        requireThat(result[k] === undefined || (typeof result[k] === 'string' && result[k].length <= 4000));
+      const tokens = result.usage?.tokens;
+      return {
+        result: result.result,
+        reason: result.reason,
+        checkpoint: result.checkpoint,
+        notice: result.notice,
+        ...(Number.isSafeInteger(tokens) ? { usage: { tokens } } : {}),
+      };
+    } catch {
+      return { result: 'error', reason: controller.signal.aborted ? 'agent_interrupted' : 'agent_failed' };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
   async function execute(t, preview = false) {
     const controller = new AbortController();
     const key = t.id;
@@ -254,10 +404,13 @@ export function createEngine({ agentDir, directory, active, writable = active, c
     try {
       const target = resolve(t);
       requireThat(target.digest === t.configDigest && available(), 409);
-      const out = await runProbe(target, controller.signal).catch(() => ({
-        result: 'error',
-        reason: 'probe_failed',
-      }));
+      const out =
+        t.executor.kind === 'agent'
+          ? await agent(t, controller)
+          : await runProbe(target, controller.signal).catch(() => ({
+              result: 'error',
+              reason: 'probe_failed',
+            }));
       if (preview) return out;
       if (!writable() || storageError) return;
       refresh();
@@ -371,7 +524,7 @@ export function createEngine({ agentDir, directory, active, writable = active, c
   function visible(t, source) {
     return !source || t.cwd === source.cwd;
   }
-  function read(action, input, source) {
+  async function read(action, input, source) {
     const tasks = db.tasks.filter((t) => visible(t, source));
     const ids = new Set(tasks.map((t) => t.id));
     const unread = source ? [] : notices.listNotices(db.notices, 'owner');
@@ -385,9 +538,8 @@ export function createEngine({ agentDir, directory, active, writable = active, c
         gaps,
         pending,
         health: health(),
-        projects: Object.entries(config?.projects || {})
-          .filter(([, p]) => !source || p.cwd === source.cwd)
-          .map(([id, p]) => ({ id, cwd: p.cwd, probes: p.probes })),
+        agentEnabled: agentEnabled(),
+        projects: await projects(source),
       };
     const t = tasks.find((x) => x.id === input.id);
     requireThat(t, 404);
@@ -449,6 +601,7 @@ export function createEngine({ agentDir, directory, active, writable = active, c
           t.anchorAt +
           (Math.floor((clock() - t.anchorAt) / (1000 * t.schedule.seconds)) + 1) * 1000 * t.schedule.seconds;
       t.enabled = action === 'resume';
+      if (!t.enabled && t.executor.kind === 'agent') probes.get(t.id)?.abort();
       t.queued = null;
     } else if (action === 'remove') {
       requireThat(!t.running && !outstanding().length, 409);
@@ -478,7 +631,11 @@ export function createEngine({ agentDir, directory, active, writable = active, c
       requireThat(!t.running && !probes.has(t.id) && !t.revoked && probes.size < (config.maxConcurrency ?? 4), 409);
       begin(t, { dueAt: clock(), manual: true });
       const ack = commit({ runId: t.running.runId });
-      await execute(t);
+      if (t.executor.kind === 'agent') {
+        void execute(t).catch(() => {
+          storageError = true;
+        });
+      } else await execute(t);
       return ack;
     } else {
       const name = input.name ?? t.name,
@@ -486,8 +643,15 @@ export function createEngine({ agentDir, directory, active, writable = active, c
       requireThat(
         typeof name === 'string' && name.trim().length && name.length <= 100 && !/[\x00-\x1f]/.test(name),
       );
-      requireThat(typeof projectId === 'string' && Object.hasOwn(config.projects, projectId), 403);
-      const cwd = realpathSync(config.projects[projectId].cwd);
+      requireThat(typeof projectId === 'string', 403);
+      const selected =
+        (input.executor ?? t.executor)?.kind === 'agent'
+          ? (await projects(source)).find((p) => p.id === projectId)
+          : Object.hasOwn(config.projects, projectId)
+            ? config.projects[projectId]
+            : undefined;
+      requireThat(selected, 403);
+      const cwd = realpathSync(selected.cwd);
       requireThat((creating || projectId === t.projectId) && (!source || source.cwd === cwd), 403);
       const schedule = input.schedule ?? t.schedule,
         executor = input.executor ?? t.executor;
@@ -509,7 +673,7 @@ export function createEngine({ agentDir, directory, active, writable = active, c
       requireThat(
         schedule.kind === 'interval' &&
           Number.isSafeInteger(schedule.seconds) &&
-          schedule.seconds >= 60 &&
+          schedule.seconds >= (executor?.kind === 'agent' ? 600 : 60) &&
           schedule.seconds <= 31536000,
       );
       const next = { ...t, projectId, cwd, name: name.trim(), schedule, executor, policy };
@@ -519,6 +683,7 @@ export function createEngine({ agentDir, directory, active, writable = active, c
         throw Object.assign(new Error('Invalid check'), { status: 400 });
       }
       if (action === 'preview') {
+        requireThat(executor.kind !== 'agent');
         requireThat(!t.running && !probes.has(t.id) && probes.size < (config.maxConcurrency ?? 4), 409);
         const result = await execute(next, true);
         return commit(result);
@@ -539,6 +704,8 @@ export function createEngine({ agentDir, directory, active, writable = active, c
       }
       if (t.configDigest !== next.configDigest)
         Object.assign(next, {
+          checkpoint: undefined,
+          noticeHashes: undefined,
           incident: null,
           checkFailure: null,
           lastRun: null,
@@ -582,6 +749,7 @@ export function createEngine({ agentDir, directory, active, writable = active, c
   return {
     tick,
     call,
+    activeExecutions: () => probes.size,
     health: () => ({ ...health(), lastTick }),
     failure() {
       storageError = true;

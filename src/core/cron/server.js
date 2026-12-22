@@ -48,7 +48,7 @@ export function startCron({ agentDir, clock = Date.now, createEngine, capabiliti
     heartbeat = clock();
   const id = randomUUID();
   const writable = () => !closed && (capabilities?.ownsLock?.() ?? true);
-  const pending = () => busy + (capabilities?.pendingSubmissions?.() ?? 0);
+  const pending = () => Math.max(busy, engine.activeExecutions?.() ?? 0) + (capabilities?.pendingSubmissions?.() ?? 0);
   function status() {
     return { id, maintenance, busy: pending(), heartbeat, ready: writable() };
   }

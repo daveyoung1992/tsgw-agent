@@ -1,6 +1,6 @@
 import { accessSync, closeSync, constants, fstatSync, openSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { createMcpAuth } from './mcp-auth.js';
+import { createMcpAuth, runtime } from './mcp-auth.js';
 
 // Reviewed operations are an upper bound on unattended calls, not a default exposure list.
 const adapters = {
@@ -170,6 +170,33 @@ function prepareServer(namespace, entry, policy) {
       env: Object.fromEntries(Object.entries(env).map(([key, ref]) => [key, `\${${ref}}`])) });
   } else return { status: 'invalid' };
   return { status: 'ready', config, tools: new Map(tools.map(([tool]) => [normalized(tool), tool])) };
+}
+
+// The background runner has no interactive session or project extensions.
+// Limit the SDK connection to the existing user registration and two comment tools.
+export async function cronNotion(agentDir, getPackageDir, tool, args, signal) {
+  const requested = readConfig(join(agentDir, 'pi-toolkit-mcp.json'), 'services', true);
+  const entries = Object.entries(requested.entries ?? {}).filter(([, e]) => e?.adapter === 'notion' && e.enabled === true);
+  const user = readConfig(join(agentDir, 'mcp.json'), 'mcpServers');
+  if (requested.data?.schemaVersion !== 1 || entries.length !== 1 || user.status === 'invalid') throw Error('Notion unavailable');
+  const [[name, entry]] = entries;
+  if (!/^[a-zA-Z0-9_-]{1,56}$/.test(name) || matches(user, name)) throw Error('Notion registration conflict');
+  const { config } = prepareServer(namespaceFor(name), entry, adapters.notion);
+  if (!config || !Object.hasOwn(entry.tools, tool) ||
+      !(tool === 'notion-get-comments' || (tool === 'notion-create-comment' && entry.autoApproveWrites === true))) throw Error('Notion operation denied');
+  signal.throwIfAborted();
+  const sdk = await runtime(getPackageDir);
+  const connection = new sdk.McpServerConnection({ entry: {name, config, scope: 'extension'}, cwd: agentDir,
+    credentials: new sdk.McpOAuthCredentialStore(), createTransport: sdk.createDefaultTransport, onTools() {} });
+  try {
+    signal.throwIfAborted();
+    const client = await connection.getClient();
+    signal.throwIfAborted();
+    if (!connection.tools.some(x => x.name === tool)) throw Error('Notion tool unavailable');
+    const result = await client.callTool(tool, args, { signal, timeoutMs: config.timeout * 1000 });
+    if (result.isError) throw Error('Notion operation failed');
+    return result.content.filter(x => x.type === 'text').map(x => x.text).join('\n');
+  } finally { await connection.close(); }
 }
 
 export function registerMcp(pi, agentDir, getPackageDir) {

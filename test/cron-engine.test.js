@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { mkdirSync, mkdtempSync, realpathSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { startCron, createEngine } from '../src/core/cron/server.js';
 
-async function fixture(t) {
+async function fixture(t, extra = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'cron-test-')));
   let status = 200,
     count = 0,
@@ -66,7 +66,7 @@ async function fixture(t) {
   };
 
   const start = () =>
-    startCron({ agentDir: dir, clock: () => now, createEngine, capabilities: { adapter, notices } });
+    startCron({ agentDir: dir, clock: () => now, createEngine, capabilities: { adapter, notices, ...extra } });
   let server = start();
   t.after(() => {
     server.stop();
@@ -113,6 +113,105 @@ async function fixture(t) {
     },
   };
 }
+
+const agentDraft = (projectId) => ({
+  name: 'triage',
+  projectId,
+  schedule: { kind: 'interval', seconds: 600 },
+  executor: { kind: 'agent', prompt: 'Review new comments', githubRepo: 'example/demo', allowReplies: true },
+});
+
+test('an ordinary unregistered project can schedule an agent, reuse a checkpoint and ask once in its source', async (t) => {
+  const calls = [];
+  const f = await fixture(t, {
+    runAgent: async (input) => {
+      calls.push(input);
+      if (calls.length === 1) input.reserve('gh:123');
+      return {
+        result: 'healthy',
+        reason: 'ok',
+        checkpoint: 'cursor-' + calls.length,
+        notice: calls.length > 1 ? 'Decision required' : undefined,
+        usage: { tokens: 14 },
+      };
+    },
+  });
+  f.cfg.projects = {};
+  f.configure();
+  await f.step();
+  const list = await f.request('list');
+  assert.equal(list.agentEnabled, true);
+  assert.equal(list.projects.length, 1);
+  const draft = agentDraft(list.projects[0].id);
+  await assert.rejects(f.request('preview', draft));
+  await assert.rejects(f.request('create', { ...draft, schedule: { kind: 'interval', seconds: 60 } }));
+  await assert.rejects(f.request('create', { ...draft, executor: { ...draft.executor, command: 'not-allowed' } }));
+  await assert.rejects(f.request('create', { ...draft, projectId: 'unknown' }));
+  const task = await f.request('create', draft);
+  assert.equal(task.notificationSessionId, 'origin');
+  await f.step(600000);
+  assert.equal(f.sent.length, 0);
+  assert.deepEqual(f.read().tasks[0].actions, ['gh:123']);
+  f.reset();
+  await f.step(600000);
+  await f.step();
+  await f.step(600000);
+  await f.step();
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[1].actions, ['gh:123']);
+  assert.equal(calls[2].checkpoint, 'cursor-2');
+  assert.equal(f.sent.length, 1);
+  assert.match(f.sent[0].content, /Decision required/);
+  assert.equal(f.sent[0].targetId, 'origin');
+  const latest = await f.request('get', { id: task.id });
+  assert.equal(latest.checkpoint, undefined);
+  assert.equal(latest.actions, undefined);
+  assert.equal(latest.lastRun.usage.tokens, 14);
+  assert.equal(f.count(), 0);
+});
+
+test('reserve before external write survives uncertain outcome and cannot be reused', async (t) => {
+  let writes = 0;
+  const f = await fixture(t, {
+    runAgent: async (input) => {
+      input.reserve('comment:7');
+      writes++;
+      throw Error('lost response');
+    },
+  });
+  await f.request('create', agentDraft('x'));
+  await f.step(600000);
+  f.reset();
+  await f.step(600000);
+  await f.step();
+  assert.equal(writes, 1);
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.read().tasks[0].lastRun.result, 'error');
+});
+
+test('manual agent returns immediately but counts towards drain until abort settles', async (t) => {
+  let release;
+  const waiting = new Promise((resolve) => {
+    release = resolve;
+  });
+  const f = await fixture(t, {
+    runAgent: async (input, signal) => {
+      await waiting;
+      signal.throwIfAborted();
+      return { result: 'healthy', reason: 'ok' };
+    },
+  });
+  const { id, revision } = await f.request('create', agentDraft('x'));
+  const ack = await f.request('runNow', { id, revision });
+  assert.ok(ack.runId);
+  assert.equal((await f.request('drainStatus')).busy, 1);
+  await assert.rejects(f.request('runNow', { id, revision }));
+  await f.request('pause', { id, revision });
+  release();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal((await f.request('drainStatus')).busy, 0);
+  assert.equal(f.read().tasks[0].enabled, false);
+});
 
 test('corrupt snapshots fail closed, a failed claim cannot start a probe or send', async (t) => {
   const f = await fixture(t);

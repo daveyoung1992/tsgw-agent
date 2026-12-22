@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 const key = Symbol.for('pi-agent-router.mcp-auth.busy.v1');
 const busy = globalThis[key] ??= new Set();
 
-async function runtime(getPackageDir) {
+export async function runtime(getPackageDir) {
   const dir = getPackageDir?.();
   if (process.env.PI_PACKAGE_DIR || !dir || !isAbsolute(dir) ||
       JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).name !== '@earendil-works/pi-coding-agent') {
