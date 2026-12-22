@@ -55,6 +55,7 @@ import { refusal } from "./errors";
 
 interface HostSession {
   readonly inner: AgentSessionLike;
+  readonly goalChildren?: { remember(child: SessionManager): void };
   readonly sessionFile: string;
   readonly cwd: string;
   isAlive(): boolean;
@@ -664,6 +665,12 @@ export function createSubagentController(
       const cleanupError = await cleanup?.();
       const result = recordResult(manager, cleanupError ? { ...ended, worktreeCleanupError: cleanupError } : ended);
       stored.run = result;
+      // Capture counters before idle release, even when the Goal outlives the child wrapper.
+      try {
+        dependencies.getSession(parentSessionId)?.goalChildren?.remember(manager);
+      } catch {
+        // Accounting must never prevent result delivery. A later snapshot can still read the file.
+      }
       onUpdate?.(result);
       getSubagentRuns().delete(sessionId);
       dependencies.invalidateSessionList();

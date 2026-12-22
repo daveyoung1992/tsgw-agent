@@ -414,6 +414,7 @@ export class AgentSessionWrapper {
   // shows each once); null on a subagent's or side chat's wrapper.
   private readonly startupNotices: ExtensionUiRequest[] | null;
   private readonly goalControl?: ReturnType<typeof attachGoalControl>;
+  readonly goalChildren?: ReturnType<typeof createChildUsageReader>;
   private readonly drafts?: ReturnType<typeof goalDrafts>;
   /** A `!` command waiting on its `user_bash` handlers, before pi counts it as running. */
   private userBashPending = false;
@@ -444,6 +445,7 @@ export class AgentSessionWrapper {
   ) {
     if (options.goalControlBus) {
       this.drafts = goalDrafts(inner);
+      this.goalChildren = createChildUsageReader(inner.sessionManager);
       this.goalControl = attachGoalControl(options.goalControlBus, inner, {
         enter: this.drafts?.enter,
         stopAndRecall: async () => {
@@ -460,7 +462,7 @@ export class AgentSessionWrapper {
           || this.parkedDuringCompaction.length > 0 || inner.pendingMessageCount > 0,
         hasChildren: () => hasUnsettledSubagentRun(this.sessionId),
         childCount: () => countUnsettledSubagentRuns(this.sessionId),
-        childUsage: createChildUsageReader(inner.sessionManager),
+        childUsage: this.goalChildren.snapshot,
       }, event => this.emitPiWeb(event));
     }
     this.exactSystemPrompt = options.exactSystemPrompt;

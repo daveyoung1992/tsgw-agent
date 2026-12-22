@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { parseSessionEntries, type SessionEntry, type SessionManager } from "@earendil-works/pi-coding-agent";
 import { readSubagentParentSessionId, SUBAGENT_META_TYPE, SUBAGENT_RESULT_TYPE, SUBAGENT_STATUS_TYPE } from "../../lib/subagents";
 
@@ -17,7 +18,12 @@ export function emptyChildUsage(partial = false): ChildUsage {
 }
 
 type Call = { at: number; child?: string; returned?: number; completed?: number };
-type Run = ChildUsage & { call?: string; dispatched: number; started?: number; completed?: number };
+type Run = Pick<ChildUsage, "requests" | "inputTokens" | "outputTokens" | "partial"> & {
+  call?: string;
+  dispatched: number;
+  started?: number;
+  completed?: number;
+};
 const counter = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 // Only Agent dispatches confer ownership. Polls, stop results and background reports can
@@ -47,6 +53,23 @@ function branchCalls(parent: SessionManager) {
   return calls;
 }
 
+// Match the parent's response meter. Cancellation may still carry billable tokens.
+function addResponse(run: Run, message: AssistantMessage) {
+  const cancelled = message.stopReason === "aborted";
+  if (!cancelled) run.requests++;
+  const { input, output, cacheRead = 0, cacheWrite = 0, totalTokens } = message.usage ?? {};
+  if (cancelled && !message.usage) return;
+  const before = run.inputTokens + run.outputTokens;
+  for (const value of [input, cacheRead, cacheWrite]) {
+    if (counter(value) && counter(run.inputTokens + value)) run.inputTokens += value;
+    else run.partial = true;
+  }
+  if (counter(output) && counter(run.outputTokens + output)) run.outputTokens += output;
+  else run.partial = true;
+  const sum = run.inputTokens + run.outputTokens - before;
+  if ((!cancelled && !sum) || (totalTokens != null && totalTokens !== 0 && totalTokens !== sum)) run.partial = true;
+}
+
 // Read raw append-only entries, including retries omitted from the model context.
 // A direct chat after settlement and the idle gap before a resume belong to neither run.
 function summarize(entries: readonly SessionEntry[], parentId: string): Run[] {
@@ -63,9 +86,9 @@ function summarize(entries: readonly SessionEntry[], parentId: string): Run[] {
       if (entry.customType === SUBAGENT_META_TYPE) originalCall = data?.parentToolCallId;
       if (entry.customType === SUBAGENT_STATUS_TYPE && data) {
         const at = Date.parse(entry.timestamp);
-        if (data.status === "queued" || (data.status === "running" && run?.started === undefined && !run)) {
-          run = { ...emptyChildUsage(), count: 1, call: data.parentToolCallId ?? (runs.length ? undefined : originalCall),
-            dispatched: data.dispatchedAt ?? at };
+        if (data.status === "queued" || (data.status === "running" && (!run || run.started !== undefined))) {
+          run = { requests: 0, inputTokens: 0, outputTokens: 0, partial: false,
+            call: data.parentToolCallId ?? (runs.length ? undefined : originalCall), dispatched: data.dispatchedAt ?? at };
           runs.push(run);
         }
         if (run && data.status === "running") run.started = at;
@@ -74,13 +97,7 @@ function summarize(entries: readonly SessionEntry[], parentId: string): Run[] {
         run = undefined;
       }
     } else if (run && entry.type === "message" && entry.message.role === "assistant") {
-      run.requests++;
-      const { input, cacheRead = 0, cacheWrite = 0, output } = entry.message.usage ?? {};
-      if (counter(input) && counter(cacheRead) && counter(cacheWrite) && counter(input + cacheRead + cacheWrite + run.inputTokens)) {
-        run.inputTokens += input + cacheRead + cacheWrite;
-      } else run.partial = true;
-      if (counter(output) && counter(output + run.outputTokens)) run.outputTokens += output;
-      else run.partial = true;
+      addResponse(run, entry.message);
     }
   }
   return runs;
@@ -91,7 +108,13 @@ function summarize(entries: readonly SessionEntry[], parentId: string): Run[] {
 const COLD_BYTES = 8 * 1024 * 1024;
 export function createChildUsageReader(parent: SessionManager) {
   const cache = new Map<string, { key: string; runs: Run[] }>();
-  return (sinceMs: number): ChildUsage => {
+
+  function remember(child: SessionManager) {
+    const runs = summarize(child.getEntries(), parent.getSessionId());
+    cache.set(child.getSessionId(), { key: "settled", runs });
+  }
+
+  function snapshot(sinceMs: number): ChildUsage {
     const total = emptyChildUsage();
     const parentId = parent.getSessionId();
     const calls = branchCalls(parent);
@@ -99,8 +122,10 @@ export function createChildUsageReader(parent: SessionManager) {
     let remaining = COLD_BYTES;
     let files: string[] | undefined;
     function read(id: string): Run[] {
-      const manager = globalThis.__piSubagentRuns?.get(id)?.manager ?? globalThis.__piSessions?.get(id)?.inner.sessionManager;
       const cached = cache.get(id);
+      const active = globalThis.__piSubagentRuns?.get(id);
+      if (!active && cached?.key === "settled") return cached.runs;
+      const manager = active?.manager ?? globalThis.__piSessions?.get(id)?.inner.sessionManager;
       if (manager) {
         if (manager.getSessionId() !== id) return [];
         const key = `live:${manager.getEntryCount()}:${manager.getLeafId()}`;
@@ -122,17 +147,24 @@ export function createChildUsageReader(parent: SessionManager) {
       if (cached?.key === key) return cached.runs;
       if (!stat.isFile() || stat.size > remaining) return [];
       remaining -= stat.size;
-      const [header, ...entries] = parseSessionEntries(readFileSync(path, "utf8"));
+      const text = readFileSync(path, "utf8");
+      const [header, ...entries] = parseSessionEntries(text);
       if (header?.type !== "session" || header.id !== id) return [];
       const runs = summarize(entries.filter(e => e.type !== "session"), parentId);
+      // The SDK skips invalid lines. A missing response must not look like zero usage.
+      if (text.split("\n").filter(line => line.trim()).length !== entries.length + 1) {
+        for (const run of runs) run.partial = true;
+      }
       cache.set(id, { key, runs });
       return runs;
     }
 
     for (const { run, dispatchedAt } of globalThis.__piSubagentRuns?.values() ?? []) {
-      if (run.parentSessionId !== parentId || (dispatchedAt !== undefined && dispatchedAt < sinceMs)) continue;
+      if (run.parentSessionId !== parentId) continue;
       const call = calls.get(run.parentToolCallId);
-      if (call) call.child = run.sessionId;
+      if (!call) continue; // dispatched on a different branch
+      if (dispatchedAt !== undefined && dispatchedAt < sinceMs) calls.delete(run.parentToolCallId);
+      else call.child = run.sessionId;
     }
     const counted = new Set<Run>();
     for (const [id, call] of calls) {
@@ -145,9 +177,11 @@ export function createChildUsageReader(parent: SessionManager) {
         const runs = read(call.child);
         // Older resumes lack a call id. Match a unique result or a dispatch inside
         // the parent's call interval, never the child's original creation time.
-        const matches = runs.filter(r => r.call ? r.call === id :
-          (call.completed !== undefined && r.completed === call.completed) ||
-          (r.dispatched >= call.at && r.dispatched <= (call.returned ?? now)));
+        const matches = runs.filter(r => {
+          if (r.call) return r.call === id;
+          if (call.completed !== undefined) return r.completed === call.completed;
+          return r.dispatched >= call.at && r.dispatched <= (call.returned ?? now);
+        });
         if (matches.length !== 1 || !counter(matches[0].dispatched)) {
           total.partial = true;
           continue;
@@ -164,12 +198,17 @@ export function createChildUsageReader(parent: SessionManager) {
         }
         const live = globalThis.__piSubagentRuns?.get(call.child)?.run;
         const end = run.completed ?? (live?.parentToolCallId === id ? now : undefined);
-        if (end === undefined || !counter(end) || (run.started !== undefined && !counter(end - run.started))) total.partial = true;
-        else if (run.started !== undefined) total.elapsedMs += end - run.started;
+        if (!counter(end) || end < run.dispatched || (run.started === undefined && run.requests > 0)) total.partial = true;
+        else if (run.started !== undefined) {
+          const elapsed = end - run.started;
+          if (counter(elapsed) && counter(total.elapsedMs + elapsed)) total.elapsedMs += elapsed;
+          else total.partial = true;
+        }
       } catch {
         total.partial = true;
       }
     }
     return total;
-  };
+  }
+  return { remember, snapshot };
 }
