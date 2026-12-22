@@ -4,6 +4,10 @@
 
 The Web host starts one scheduler per instance, even with no browser or session open. The approved Router npm registration supplies `src/core/cron/server.js` (protocol 1). Router owns the task catalog, timing, HTTP probe policy, snapshots and outbox. Only the instance's `pi-toolkit-cron.json` opts in. Keep credentials, deployment settings and local catalogs out of Git. The first release supports fixed intervals and registered public health endpoints. A healthy check never opens a session. Web notices do not start model runs. Preserve the independent one-shot wakeup implementation.
 
+## Scheduled agent checks
+
+The optional Agent runner uses a fresh in-memory SDK session with a restricted resource loader. Only explicitly scoped tools from `agent-tools.ts` are available. GitHub goes through the host CLI. Notion goes through the Router callback and its pinned SDK runtime. Do not expose general MCP, shell or scheduling tools. Keep the task's source project separate from HTTP probe authorization. A reply needs explicit permission, a previously read external comment, and a durable reservation before the write. Never retry an ambiguous external write. Tests use disposable fake endpoints, mocked CLI tools and faux models. Do not run them against actual accounts.
+
 ## Integration inventory
 
 | Location | Contract to recheck after upstream changes |
@@ -32,6 +36,7 @@ npm test
 node tsgw/cron/command-smoke.mjs "$ROUTER_CANDIDATE"
 node tsgw/cron/e2e.mjs "$WEB_CANDIDATE" "$ROUTER_CANDIDATE"
 node tsgw/cron/e2e.mjs "$WEB_CANDIDATE" "$ROUTER_CANDIDATE" --timed
+node tsgw/cron/e2e.mjs "$WEB_CANDIDATE" "$ROUTER_CANDIDATE" --agent
 node tsgw/cron/compat.mjs "$WEB_OLD" "$WEB_CANDIDATE" "$ROUTER_OLD" "$ROUTER_CANDIDATE"
 node tsgw/cron/soak.mjs "$ROUTER_CANDIDATE" 600
 ```

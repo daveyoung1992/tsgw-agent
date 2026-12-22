@@ -18,6 +18,16 @@ const task = {
 };
 const notice = { sessionId: "session/&", entryId: "entry/&", noticeSeq: 12 };
 const projects = [{ id: "ops", cwd: "/ops", probes: ["ping"] }, { id: "site", cwd: "/site", probes: ["status"] }];
+const agentProject = { id: "agent:1234567890abcdef12345678", cwd: "/work", probes: [] };
+const pageIds = Array.from({ length: 9 }, (_, i) => `01234567-89ab-4def-8123-${String(i).padStart(12, "0")}`);
+const agentExecutor = {
+  kind: "agent", prompt: "Review the open issues.\nReport any blockers.", model: "magpie/auto/model",
+  githubRepo: "owner/repo", notionPages: pageIds.slice(0, 2), allowReplies: true,
+};
+const agentTask = {
+  ...task, id: "agent/&", name: "巡查", projectId: agentProject.id, executor: agentExecutor, notificationSessionId: "work-session",
+  lastRun: { result: "error", reason: "agent_model_failed", finishedAt: task.lastRun.finishedAt, usage: { tokens: 450 } },
+};
 
 // Bundle the real browser entry with the project's React, without starting Next,
 // the Router, an SDK session or a listener. All fixture requests stay in Playwright.
@@ -34,7 +44,8 @@ async function bundle(dir) {
     import {CronPanelTrigger, useCronAvailability} from '@/tsgw/cron';
     const sessions = [ {id: 'session/&', cwd: '/ops', name: 'Ops'}, {id:'side', cwd:'/ops', relation:{kind:'side'}},
       {id:'child', cwd:'/ops', relation:{kind:'subagent'}}, {id:'new', cwd:'/ops', transient:true},
-      {id:'other', cwd:'/site', name:'Site'}, {id:'fork',cwd:'/ops',relation:{kind:'fork'}} ];
+      {id:'other', cwd:'/site', name:'Site'}, {id:'fork',cwd:'/ops',relation:{kind:'fork'}},
+      {id:'work-session',cwd:'/work',name:'Work'}, {id:'work-side',cwd:'/work',relation:{kind:'side'}} ];
     function Host() {
       const initial = useCronAvailability();
       return initial && createElement(CronPanelTrigger, {initial, sessions, onOpen(){},
@@ -84,8 +95,9 @@ async function fixture(t, browser, script, overrides = {}, status = 200) {
     }
     gets.push(url);
     if (url.pathname === endpoint && url.search === "?action=list") return route.fulfill({ status: api.status, json: state });
-    if (url.pathname === endpoint && url.searchParams.get("action") === "history" && url.searchParams.get("id") === task.id) {
-      return route.fulfill({ json: { runs: [{ ...task.lastRun, reason: "history_only" }] } });
+    if (url.pathname === endpoint && url.searchParams.get("action") === "history") {
+      const selected = state.tasks.find(t => t.id === url.searchParams.get("id"));
+      if (selected) return route.fulfill({ json: { runs: api.runs ?? [{ ...selected.lastRun, reason: "history_only" }] } });
     }
     if (url.pathname === "/api/sessions/session%2F%26/context" && url.searchParams.get("tail") === "1") {
       return route.fulfill({ json: { context: { entryIds: [api.entry ?? url.searchParams.get("leafId")],
@@ -144,6 +156,7 @@ test("Cron panel in isolated Chromium", async t => {
     await click("新建");
     const field = label => page.getByLabel(label, { exact: false });
     await field("任务名称").fill("监控");
+    assert.equal(await field("任务类型").count(), 0);
     assert.deepEqual(await field("通知会话").locator("option").evaluateAll(items => items.map(i => i.value)), ["", notice.sessionId, "fork"]);
     await field("通知会话").selectOption("fork");
     await field("授权项目").selectOption("site");
@@ -167,12 +180,181 @@ test("Cron panel in isolated Chromium", async t => {
     for (const [i, action] of ["preview", "create"].entries()) {
       assert.deepEqual(posts[i], { action, requestId: posts[i].requestId, name: "监控", projectId: "site",
         schedule: { kind: "interval", seconds: 600 }, executor: { kind: "probe", ref: "status" },
-        binding: { mode: "session", sessionId: "other" }, policy: { recovery: true, repeatAfterSeconds: 120 } });
+        binding: { mode: "session", sessionId: "other" }, policy: { notify: "on_change", recovery: true, repeatAfterSeconds: 120 } });
     }
     await page.setViewportSize({ width: 1024, height: 768 });
     await fits();
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
+  });
+
+  await t.test("Agent creation validates scope and interval and authorizes replies explicitly", async t => {
+    const { page, btn, click, open, fits, posts } = await mount(t, { agentEnabled: true, tasks: [], projects: [...projects, agentProject] });
+    const field = label => page.getByLabel(label, { exact: false });
+    await open();
+    await click("新建");
+    await field("任务名称").fill("巡查");
+    const dynamicOption = field("授权项目").locator(`option[value="${agentProject.id}"]`);
+    assert.ok(await dynamicOption.isDisabled());
+    assert.match(await dynamicOption.textContent(), /work · \/work/);
+    await field("通知会话").selectOption("fork");
+    await field("间隔").fill("60");
+    await field("持续异常提醒").fill("120");
+    await field("恢复时通知").check();
+    await field("任务类型").selectOption("agent");
+    await field("项目").selectOption(agentProject.id);
+    assert.deepEqual(await field("通知会话").locator("option").evaluateAll(items => items.map(i => i.value)), ["", "work-session"]);
+    assert.equal(await field("通知会话").inputValue(), "");
+    assert.equal(await field("授权检查").count(), 0);
+    assert.equal(await field("持续异常提醒").count(), 0);
+    assert.equal(await btn(/预览/).count(), 0);
+    assert.equal(await field("间隔").getAttribute("min"), "600");
+    assert.equal(await field("任务指令").getAttribute("maxlength"), "4000");
+    assert.equal(await field("授权 Agent").isChecked(), false);
+    assert.ok(await field("授权 Agent").isDisabled());
+    await field("任务指令").fill(agentExecutor.prompt);
+    assert.ok(await btn("创建并启用").isDisabled());
+    await field("间隔").fill("600");
+    await page.getByText(/每天 144 次.*手动执行也会计费/).waitFor();
+    await field("任务指令").fill("   ");
+    assert.ok(await btn("创建并启用").isDisabled());
+    await field("任务指令").fill(agentExecutor.prompt);
+    await field("模型（可选）").fill("missing-provider");
+    assert.ok(await btn("创建并启用").isDisabled());
+    await field("模型（可选）").fill(agentExecutor.model);
+    await field("GitHub 仓库（可选）").fill("https://github.com/owner/repo");
+    assert.ok(await btn("创建并启用").isDisabled());
+    await field("GitHub 仓库（可选）").fill(agentExecutor.githubRepo);
+    await field("Notion 页面（可选").fill("bad-uuid");
+    assert.ok(await btn("创建并启用").isDisabled());
+    await field("Notion 页面（可选").fill(pageIds.join("\n"));
+    assert.ok(await btn("创建并启用").isDisabled());
+    await field("Notion 页面（可选").fill(pageIds.slice(0, 8).map(id => id.replaceAll("-", "")).join("\n"));
+    assert.ok(await btn("创建并启用").isEnabled());
+    await field("授权 Agent").check();
+    await field("Notion 页面（可选").fill(agentExecutor.notionPages.join("\n"));
+    await field("通知会话").selectOption("work-session");
+    assert.equal(await field("授权 Agent").isChecked(), false);
+    await fits();
+    await field("授权 Agent").check();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await fits();
+    await click("创建并启用");
+    await page.getByText("暂无任务").waitFor();
+    assert.deepEqual(posts, [{ action: "create", requestId: posts[0].requestId, name: "巡查", projectId: agentProject.id,
+      schedule: { kind: "interval", seconds: 600 }, executor: agentExecutor,
+      binding: { mode: "session", sessionId: "work-session" }, policy: { notify: "on_change", recovery: false, repeatAfterSeconds: null } }]);
+  });
+
+  await t.test("Agent-only project creates with default model, scope and reply permission", async t => {
+    const { page, btn, click, open, fits, posts } = await mount(t, { agentEnabled: true, tasks: [], projects: [agentProject] });
+    await open();
+    await click("新建");
+    assert.equal(await page.getByLabel("任务类型").inputValue(), "agent");
+    assert.equal(await page.getByLabel("项目").inputValue(), agentProject.id);
+    await page.getByLabel("任务名称").fill("日报");
+    await page.getByLabel("任务指令").fill("Summarize updates");
+    assert.ok(await btn("创建并启用").isEnabled());
+    await fits();
+    await click("创建并启用");
+    await page.getByText("暂无任务").waitFor();
+    assert.deepEqual(posts[0].executor, { kind: "agent", prompt: "Summarize updates", allowReplies: false });
+    assert.deepEqual(posts[0].binding, { mode: "auto" });
+  });
+
+  await t.test("Agent status, history, paid manual execution and editing stored authorizations", async t => {
+    const running = { startedAt: task.lastRun.finishedAt + 1, dueAt: task.lastRun.finishedAt };
+    const { page, btn, click, open, fits, posts, state, api } = await mount(t, { agentEnabled: true,
+      tasks: [{ ...agentTask, running }], projects: [agentProject] });
+    api.runs = [agentTask.lastRun, { result: "healthy", reason: "agent_completed", finishedAt: 1799998800000, usage: { tokens: 1200 }, notified: true },
+      { result: "healthy", finishedAt: 1799998200000 }, { result: "unknown", reason: "interrupted", dueAt: 1799997600000 }];
+    await open();
+    await page.getByText(/执行中 ·/).waitFor();
+    assert.ok(await btn("立即执行").isDisabled());
+    await page.getByText(/执行失败 · agent_model_failed/).waitFor();
+    await page.getByText(/450 tokens/).waitFor();
+    state.tasks = [{ ...agentTask, queued: { dueAt: running.dueAt } }];
+    await click("刷新");
+    await page.getByText(/等待执行 ·/).waitFor();
+    state.tasks = [agentTask];
+    await click("刷新");
+    await page.getByText(/等待执行 ·/).waitFor({ state: "hidden" });
+    await click("详情");
+    await page.getByText(/执行完成 · agent_completed/).waitFor();
+    await page.getByText(/1,200 tokens · 已生成通知/).waitFor();
+    await page.getByText("执行完成", { exact: true }).waitFor();
+    await page.getByText(/结果未知 · interrupted/).waitFor();
+    await page.getByText(/回复权限 · 已授权/).waitFor();
+    await page.getByText(agentExecutor.prompt, { exact: true }).waitFor();
+    await fits();
+    const dialogs = [];
+    page.once("dialog", async d => { dialogs.push(d.message()); await d.dismiss(); });
+    await click("立即执行");
+    assert.equal(posts.length, 0);
+    assert.match(dialogs[0], /计费.*已授权/);
+    page.once("dialog", d => d.accept());
+    await click("立即执行");
+    await page.getByText("正在处理…").waitFor({ state: "hidden" });
+    assert.equal(posts[0].action, "runNow");
+    await click("编辑");
+    const field = label => page.getByLabel(label, { exact: false });
+    assert.equal(await field("任务类型").inputValue(), "agent");
+    assert.ok(await field("任务类型").isDisabled());
+    assert.ok(await field("项目").isDisabled());
+    assert.equal(await field("任务指令").inputValue(), agentExecutor.prompt);
+    assert.equal(await field("模型（可选）").inputValue(), agentExecutor.model);
+    assert.equal(await field("GitHub 仓库（可选）").inputValue(), agentExecutor.githubRepo);
+    assert.equal(await field("Notion 页面（可选").inputValue(), agentExecutor.notionPages.join("\n"));
+    assert.equal(await field("授权 Agent").isChecked(), true);
+    assert.equal(await btn(/预览/).count(), 0);
+    await field("任务指令").fill("Updated task");
+    await field("模型（可选）").fill("");
+    await field("GitHub 仓库（可选）").fill("");
+    assert.equal(await field("授权 Agent").isChecked(), false);
+    await field("Notion 页面（可选").fill("");
+    assert.equal(await field("授权 Agent").isChecked(), false);
+    assert.ok(await field("授权 Agent").isDisabled());
+    api.post = body => {
+      if (body.action === "update") state.tasks = [{ ...agentTask, revision: agentTask.revision + 1,
+        executor: { kind: "agent", prompt: body.executor.prompt } }];
+      return { ok: true };
+    };
+    await click("保存");
+    await btn("编辑").waitFor();
+    assert.deepEqual(posts[1], { action: "update", requestId: posts[1].requestId, id: agentTask.id, revision: agentTask.revision,
+      name: agentTask.name, projectId: agentProject.id, schedule: { kind: "interval", seconds: 600 },
+      executor: { kind: "agent", prompt: "Updated task", allowReplies: false }, policy: { notify: "on_change", recovery: false, repeatAfterSeconds: null } });
+    await click("编辑");
+    assert.equal(await field("任务指令").inputValue(), "Updated task");
+    assert.equal(await field("授权 Agent").isChecked(), false);
+    assert.ok(await field("授权 Agent").isDisabled());
+    await click("保存");
+    await btn("编辑").waitFor();
+    assert.equal(posts[2].executor.allowReplies, false);
+    assert.equal(posts[2].revision, agentTask.revision + 1);
+  });
+
+  await t.test("Agent availability can be revoked while leaving probes and task inspection available", async t => {
+    const { page, btn, click, open, state, posts } = await mount(t, { agentEnabled: true,
+      tasks: [task, { ...agentTask, enabled: false }], projects: [...projects, agentProject] });
+    await open();
+    await click("新建");
+    await page.getByLabel("任务类型").selectOption("agent");
+    await page.getByLabel("任务名称").fill("Agent");
+    await page.getByLabel("任务指令").fill("Check");
+    assert.ok(await btn("创建并启用").isEnabled());
+    state.agentEnabled = false;
+    await click("刷新");
+    await page.getByText(/未启用 Agent 定时任务/).waitFor();
+    assert.ok(await btn("创建并启用").isDisabled());
+    await click("取消");
+    assert.ok(await btn("立即执行").isDisabled());
+    assert.ok(await btn("恢复").isDisabled());
+    assert.ok(await btn("立即检查").isEnabled());
+    await click("新建");
+    assert.equal(await page.getByLabel("任务类型").count(), 0);
+    assert.ok(await page.getByLabel("授权项目").locator(`option[value="${agentProject.id}"]`).isDisabled());
+    assert.equal(posts.length, 0);
   });
 
   await t.test("history, task actions, explicit rebind, revision conflicts and delete confirmation", async t => {

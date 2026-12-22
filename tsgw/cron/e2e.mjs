@@ -36,14 +36,57 @@ let status = 200,
   child,
   browser,
   current;
+let modelCalls = 0;
 const service = createServer((req, res) => {
+  if (req.url === '/v1/chat/completions') {
+    modelCalls++;
+    req.resume();
+    const content = JSON.stringify({
+      result: 'healthy',
+      notice: { kind: 'decision', text: 'Fixture decision' },
+      checkpoint: 'one',
+    });
+    const chunk = {
+      id: 'fixture',
+      object: 'chat.completion.chunk',
+      created: 1,
+      model: 'local',
+      choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }],
+    };
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: ' + JSON.stringify(chunk) + '\n\n');
+    chunk.choices = [{ index: 0, delta: {}, finish_reason: 'stop' }];
+    res.end('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n');
+    return;
+  }
   requests++;
   res.writeHead(status).end();
 }).listen(0, '127.0.0.1');
 await once(service, 'listening');
 mkdirSync(join(dir, 'sessions'), { recursive: true });
 cpSync(router, pkg, { recursive: true });
-writeFileSync(join(dir, 'settings.json'), JSON.stringify({ packages: ['npm:' + name + '@' + version] }));
+writeFileSync(
+  join(dir, 'settings.json'),
+  JSON.stringify({
+    packages: ['npm:' + name + '@' + version],
+    defaultProvider: 'fixture',
+    defaultModel: 'local',
+    cacheWarming: 'off',
+  }),
+);
+writeFileSync(
+  join(dir, 'models.json'),
+  JSON.stringify({
+    providers: {
+      fixture: {
+        api: 'openai-completions',
+        apiKey: 'fixture',
+        baseUrl: 'http://127.0.0.1:' + service.address().port + '/v1',
+        models: [{ id: 'local', name: 'Local' }],
+      },
+    },
+  }),
+);
 writeFileSync(
   join(dir, 'pi-toolkit-cron.json'),
   JSON.stringify({
@@ -184,7 +227,30 @@ try {
   assert.equal(alert.sessionId, recovery.sessionId);
   assert.notEqual(alert.entryId, recovery.entryId);
   assert.equal(requests, 5);
+  assert.equal(modelCalls, 0);
   console.log('PASS', alert, recovery);
+  if (process.argv.includes('--agent')) {
+    assert.equal((await api()).agentEnabled, true);
+    const a = await api('create', {
+      projectId: 'test',
+      name: 'Agent',
+      schedule: { kind: 'interval', seconds: 600 },
+      executor: { kind: 'agent', prompt: 'Ask a question' },
+      binding: { mode: 'session', sessionId: alert.sessionId },
+    });
+    await api('runNow', { id: a.id, revision: a.revision });
+    let result;
+    for (let i = 0; i < 60; i++) {
+      result = await api();
+      if (result.unread.length === 2) break;
+      await wait(250);
+    }
+    assert.equal(result.tasks.find((t) => t.id === a.id).lastRun?.reason, 'agent_completed');
+    assert.equal(result.unread.length, 2);
+    assert.equal(result.unread[1].sessionId, alert.sessionId);
+    assert.equal(modelCalls, 1);
+    console.log('PASS bundled Agent decision');
+  }
 } catch (e) {
   if (current && !current.isClosed()) {
     console.log((await current.locator('body').innerText()).slice(-850));

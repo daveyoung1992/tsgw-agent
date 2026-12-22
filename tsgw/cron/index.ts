@@ -3,16 +3,25 @@
 import { Suspense, createElement, lazy, useEffect, useState } from "react";
 import type { SessionInfo } from "@/lib/types";
 
-export type Run = { result: string; reason?: string; finishedAt: number; status?: string; dueAt?: number };
+export type Run = {
+  result: string; reason?: string; finishedAt?: number; status?: string; dueAt?: number;
+  usage?: { tokens: number }; notified?: boolean;
+};
+export type AgentExecutor = {
+  kind: "agent"; prompt: string; model?: string; githubRepo?: string; notionPages?: string[]; allowReplies?: boolean;
+};
 export type Task = {
   id: string; name: string; projectId: string; revision: number; enabled: boolean;
   schedule: { kind: "interval"; seconds: number };
-  executor: { kind: "probe"; ref: string };
-  policy: { recovery: boolean; repeatAfterSeconds: number | null };
+  executor: { kind: "probe"; ref: string } | AgentExecutor;
+  policy: { notify?: "on_change"; recovery: boolean; repeatAfterSeconds: number | null };
   notificationSessionId?: string;
-  nextDueAt: number; lastRun?: Run;
+  nextDueAt: number; lastRun?: Run | null;
+  running?: { startedAt: number; dueAt: number } | null;
+  queued?: { dueAt: number } | null;
 };
 export type Snapshot = {
+  agentEnabled: boolean;
   tasks: Task[];
   projects: { id: string; cwd: string; probes: string[] }[];
   unread: { sessionId: string; entryId: string; noticeSeq: number }[];
@@ -44,7 +53,8 @@ export async function readList(signal: AbortSignal) {
   if (!data.health || ![data.tasks, data.projects, data.unread, data.pending, data.gaps].every(Array.isArray)) {
     throw new Error("定时任务接口不兼容");
   }
-  return data;
+  // Older protocol-1 hosts and unavailable-owner snapshots omit this flag.
+  return { ...data, agentEnabled: data.agentEnabled === true };
 }
 
 // The host also returns 503 when unconfigured. Only a valid list opts this page

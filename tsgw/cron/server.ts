@@ -1,4 +1,4 @@
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, getPackageDir } from "@earendil-works/pi-coding-agent";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { join } from "node:path";
@@ -118,7 +118,19 @@ async function start(dir: string): Promise<Host> {
       import("./adapter"), import("./notices"), import("../../lib/rpc-manager"), import("./delivery"),
     ]);
     if (!ownsLock()) throw failure();
-    const capabilities = { adapter: createAdapter(cronSessions()), notices, pendingSubmissions, ownsLock };
+    const capabilities = {
+      adapter: createAdapter(cronSessions()), notices, pendingSubmissions, ownsLock,
+      getPackageDir,
+      async projectPaths() {
+        const { listSessionSummaries } = await import("../../lib/session-reader");
+        const sessions = await listSessionSummaries();
+        return [...new Set(sessions.filter(s => s.relation?.kind !== "subagent").map(s => s.cwd).filter(Boolean))];
+      },
+      async runAgent(input: Parameters<typeof import("./agent").runAgent>[0], signal: AbortSignal) {
+        const { runAgent } = await import("./agent");
+        return runAgent(input, signal);
+      },
+    };
     service = router.startCron({ agentDir: dir, createEngine: router.createEngine, capabilities });
     if (!ownsLock()) throw failure();
     if (existsSync(socket(dir)) && !lstatSync(socket(dir)).isSocket()) throw failure();
