@@ -1,0 +1,107 @@
+{
+  "version": 2,
+  "enabled": true,
+  "timeoutMs": 5000,
+  "classificationMs": 3000,
+  "liveMagpie": false,
+  "preferences": {
+    "longContext": "context",
+    "vision": "vision",
+    "minContext": 400000
+  },
+  "selectors": ["quick", "balanced", "free"],
+  "models": {
+    "quick": {
+      "model": "magpie/fixture/quick",
+      "family": "family-a",
+      "levels": ["low", "high"],
+      "plans": ["plan-main"],
+      "free": ["shared-free"]
+    },
+    "balanced": {
+      "model": "magpie/fixture/balanced",
+      "family": "family-b",
+      "levels": ["low", "medium", "high"],
+      "plans": ["plan-main"],
+      "free": []
+    },
+    "strong": {
+      "model": "magpie/fixture/strong",
+      "family": "family-b",
+      "levels": ["high"],
+      "plans": ["plan-main"],
+      "free": []
+    },
+    "vision": {
+      "model": "magpie/fixture/vision",
+      "family": "family-b",
+      "levels": ["medium", "high"],
+      "plans": ["plan-main"],
+      "free": []
+    },
+    "context": {
+      "model": "magpie/fixture/context",
+      "family": "family-c",
+      "levels": ["low", "high"],
+      "plans": ["plan-context"],
+      "free": ["shared-free"]
+    },
+    "baseline": {
+      "model": "magpie/fixture/baseline",
+      "family": "family-a",
+      "levels": ["low", "high"],
+      "plans": ["plan-main"],
+      "free": ["shared-free"]
+    },
+    "alternate": {
+      "model": "magpie/fixture/alternate",
+      "family": "family-d",
+      "levels": ["low", "medium", "high"],
+      "plans": ["plan-main"],
+      "free": ["shared-free"]
+    },
+    "limited": {
+      "model": "magpie/fixture/limited",
+      "family": "family-e",
+      "levels": ["low", "high"],
+      "plans": ["plan-limited"],
+      "free": []
+    },
+    "free": {
+      "model": "magpie/fixture/free",
+      "family": "family-f",
+      "levels": ["low", "high"],
+      "plans": [],
+      "free": ["standalone-free"]
+    },
+    "mixed": {
+      "model": "magpie/fixture/mixed",
+      "family": "family-f",
+      "levels": ["low", "high"],
+      "plans": [],
+      "free": [],
+      "fallback": "mixed"
+    },
+    "metered": {
+      "model": "magpie/fixture/metered",
+      "family": "family-f",
+      "levels": ["low", "high"],
+      "plans": [],
+      "free": [],
+      "fallback": "metered"
+    }
+  },
+  "reserve": ["free:low mixed:low metered:low", "free:high mixed:high metered:high", ""],
+  "roles": {
+    "explore": ["quick:low limited:low", "balanced:medium context:low", "strong:high"],
+    "investigate": ["quick:high context:low", "context:high baseline:high alternate:high", "strong:high"],
+    "plan": ["balanced:medium context:high", "strong:high balanced:high", "strong:high context:high"],
+    "general-purpose": ["balanced:medium quick:low", "balanced:high baseline:high", "strong:high context:high"],
+    "debug": ["baseline:high alternate:medium", "alternate:high context:high baseline:high", "strong:high"],
+    "review": ["alternate:high context:high", "alternate:high context:high baseline:high", "strong:high"],
+    "test": ["quick:high", "baseline:high balanced:medium", "strong:high"],
+    "research": ["quick:low limited:low", "context:high baseline:high", "strong:high"],
+    "visual": ["quick:high vision:medium", "vision:medium baseline:high", "strong:high vision:high"],
+    "docs": ["quick:low", "context:high balanced:medium", "strong:high"]
+  }
+}

@@ -26,6 +26,8 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Run offline regression tests
+        run: node --test test/*.test.js test/goal-v3/*.test.js
       - name: Check sources and compare the packed files to this release
         id: pack
         run: |

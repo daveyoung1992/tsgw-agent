@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+*.tgz
+*.log
+.DS_Store
+.env*
+!.env.example
+*.local.json
+*.pem
+*.key
+.npmrc
+.pi/
+agent-router.json
+pi-toolkit*.json
+mcp-auth.json
