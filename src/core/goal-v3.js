@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { goalView, itemSchema, updateItems, trackTime } from './goal-panel.js';
 import { registerGoal, summary as legacySummary } from './goal.js';
 import { checkedText, snapshot, startBudget, ENTRY, revise } from './goal-state.js';
 import { V3, limitsOf, parse, readBranch, reviseV3 } from './goal-v3-state.js';
@@ -66,11 +67,18 @@ export function registerGoalV3(pi, options = {}) {
     offered.clear();
     pi.setActiveTools(keep);
   }
+  let unregisterPanel, pendingResume;
   const save = (g) => pi.appendEntry(V3, g);
+  function transition(g, next) {
+    Object.assign(next, trackTime(g, next, next.updatedAt));
+    if (g.status !== next.status || g.contentRevision !== next.contentRevision)
+      next.panelRevision = next.revision;
+    return next;
+  }
   const state = (g, event, fields) => {
     const next = { ...snapshot(g, event, fields), updatedAt: now() };
     next.limits = limitsOf(next, next.updatedAt);
-    return next;
+    return transition(g, next);
   };
   function owns(r, ctx) {
     if (!r || live !== r || r.detached || r.storageError || r.session !== ctx.sessionManager.getSessionId())
@@ -189,7 +197,7 @@ export function registerGoalV3(pi, options = {}) {
         r.release.push(
           bind(() => {
             try {
-              if (!open(r, ctx) || r.final || r.candidate || host.activeInput?.()) return false;
+              if (!open(r, ctx) || r.final || r.candidate) return false;
               if (r.goal.attempts >= r.goal.turns || r.goal.requests >= r.goal.turns) {
                 halt(r, 'budget_limited', '传输次数耗尽。');
                 return false;
@@ -252,7 +260,7 @@ export function registerGoalV3(pi, options = {}) {
           throw Error('验收工具必须是已启用的具体业务工具。');
       }
     }
-    return { ...g, checks };
+    return { ...g, checks, panelRevision: g.revision, elapsedMs: 0, activeSince: g.updatedAt };
   }
   function verify(g, candidate) {
     const report = options.verify?.({ goal: structuredClone(g), ...candidate });
@@ -377,6 +385,8 @@ export function registerGoalV3(pi, options = {}) {
     notify(ctx, 'Goal · complete');
   }
   function finish(r) {
+    if (r.goal.needsIntegration)
+      return { status: 'blocked', reason: '请主代理汇总子任务结果，并用 update_goal 更新主目标验收清单。' };
     try {
       const { verdict, version } = verify(r.goal, r.candidate);
       if (verdict.ok)
@@ -390,7 +400,36 @@ export function registerGoalV3(pi, options = {}) {
       return { status: 'blocked', reason: '验收器异常，请核对证据。' };
     }
   }
+  function bindPanel(ctx) {
+    const host = resolve(ctx);
+    if (!host.registerPanel) return;
+    const identity = ctx.sessionManager.getSessionId();
+    const current = () => {
+      if (identity !== ctx.sessionManager.getSessionId()) return null;
+      const g = read(ctx).selected;
+      if (g?.schema !== 3 || g.removeRequested) return null;
+      const view = goalView(g, now(), host.childCount?.() ?? Number(!!host.hasChildren?.()));
+      return { ...view, revision: g.panelRevision ?? g.contentRevision };
+    };
+    unregisterPanel = host.registerPanel({
+      read: current,
+      async action(verb, id, revision, objective) {
+        const view = current();
+        if (!view || id !== view.id || revision !== view.revision) throw Error('目标已改变，请刷新后重试。');
+        if (!['pause', 'update', 'clear', 'resume'].includes(verb)) throw Error('未知目标操作。');
+        const cmd = { action: verb, options: {} };
+        if (verb === 'update') cmd.objective = checkedText(objective, 4000);
+        return command('', ctx, undefined, cmd);
+      },
+    });
+  }
+  function unbindPanel() {
+    pendingResume = undefined;
+    unregisterPanel?.();
+    unregisterPanel = undefined;
+  }
   function restore(_, ctx) {
+    unbindPanel();
     discardIntent();
     confirmation = undefined;
     releaseOffered();
@@ -406,11 +445,18 @@ export function registerGoalV3(pi, options = {}) {
       pi.getCommands().filter((c) => c.name === 'goal').length > 1 ||
       [...names, 'create_goal'].some((n) => pi.getAllTools().filter((t) => t.name === n).length > 1);
     if (child(ctx) || collision) return;
+    bindPanel(ctx);
     const s = read(ctx);
     if (s.conflict) return notify(ctx, conflictText(s), 'warning');
+    if (s.v3?.removeRequested) {
+      finishRemoval(ctx, s.v3);
+      return;
+    }
     if (s.v3?.status === 'active') {
-      const next = state(s.v3, 'paused', {
+      // No observation covers the gap between the last saved sample and reload.
+      const next = state({ ...s.v3, status: 'paused' }, 'paused', {
         status: 'paused',
+        panelRevision: s.v3.revision + 1,
         reason: '会话已恢复或切换，核对后用 /goal resume。',
         review: null,
       });
@@ -418,11 +464,72 @@ export function registerGoalV3(pi, options = {}) {
       notify(ctx, summary(next));
     }
   }
-  async function command(args, ctx, legacy) {
+  // Revoke the old objective synchronously. A late tool receipt may still update
+  // its ledger, but cannot authorize any new work or overwrite a newer goal.
+  function finishRemoval(ctx, goal) {
+    const { removeRequested, ...g } = goal;
+    if (g.pendingActions.length) {
+      const next = state(g, 'blocked', { status: 'blocked', reason: '动作结果未知，核实后再移除。' });
+      save(next);
+      notify(ctx, summary(next), 'warning');
+    } else save(transition(g, reviseV3(g, { action: 'clear' }, now())));
+  }
+  function control(ctx, g, cmd) {
+    if (g.removeRequested) throw Error('正在等待已开始的动作返回。');
+    const r = live;
+    if (r && (!owns(r, ctx) || r.goal.id !== g.id)) throw Error('目标已改变。');
+    const editing = cmd.action === 'update';
+    const clearing = cmd.action === 'clear';
+    const draining = clearing && g.pendingActions.length > 0;
+    if (draining && !r) throw Error('请先核实未决动作，再运行 /goal reconcile ' + g.id);
+    const next = transition(g, reviseV3(g, draining ? { action: 'pause' } : cmd, now()));
+    if (draining) {
+      next.removeRequested = true;
+      next.reason = '正在等待已开始的动作返回。';
+    }
+    if (editing) {
+      next.receipts = [];
+      next.needsIntegration = false;
+    }
+    pendingResume = undefined;
+    confirmation = undefined;
+    if (r && editing && g.status === 'active') next.reason = '当前操作结束后按新目标继续。';
+    save(next);
+    if (r) {
+      r.goal = next;
+      r.revoked = true;
+      clock.clearTimeout(r.timer);
+      if (editing && g.status === 'active') {
+        nextResume(ctx, next);
+      }
+    }
+    notify(ctx, summary(next));
+  }
+  function nextResume(ctx, g) {
+    const host = resolve(ctx);
+    pendingResume = { id: g.id, revision: g.contentRevision, epoch: host.stopEpoch?.(), ctx };
+  }
+  function afterSettlement() {
+    const ticket = pendingResume;
+    if (!ticket) return;
+    setImmediate(() => {
+      if (ticket !== pendingResume) return;
+      pendingResume = undefined;
+      const { ctx, id, revision, epoch } = ticket;
+      try {
+        const g = read(ctx).selected, host = resolve(ctx);
+        if (g?.id !== id || g.contentRevision !== revision || g.status !== 'paused' ||
+            host.stopEpoch?.() !== epoch || host.activeInput?.() || host.hasChildren?.() || live) return;
+        const next = transition(g, reviseV3(g, { action: 'resume' }, now()));
+        begin(ctx, next);
+      } catch (error) { notify(ctx, error.message, 'warning'); }
+    });
+  }
+  async function command(args, ctx, legacy, panelCommand) {
     if (intent?.workflow) discardIntent();
     try {
       if (child(ctx) || collision) throw Error('仅允许无冲突的父会话管理目标。');
-      const cmd = parse(args);
+      const cmd = panelCommand ?? parse(args);
       if (cmd.action === 'help') return notify(ctx, help);
       const s = read(ctx);
       if (cmd.action === 'history') {
@@ -452,11 +559,13 @@ export function registerGoalV3(pi, options = {}) {
       }
       if (cmd.action === 'status')
         return notify(ctx, g?.schema === 3 ? summary(g) + issue(ctx, g) : g ? legacySummary(g) : help);
-      if (cmd.action === 'pause' && live) {
-        if (!owns(live, ctx)) throw Error('目标已改变。');
-        halt(live, 'paused', '用户暂停。', false);
-        notify(ctx, summary(live.goal));
-        return;
+      if (g?.schema === 3 && !s.conflict && ['pause', 'clear', 'update'].includes(cmd.action) &&
+          (live || !g.pendingActions.length || cmd.action !== 'clear'))
+        return control(ctx, g, cmd);
+      if (cmd.action === 'resume' && g?.schema === 3 && live?.revoked && owns(live, ctx) &&
+          g.status === 'paused' && !g.removeRequested && !cmd.durationMs && !Object.keys(cmd.options ?? {}).length) {
+        nextResume(ctx, g);
+        return notify(ctx, '当前操作结束后恢复目标。');
       }
       if (live || !ctx.isIdle() || ctx.hasPendingMessages() || resolve(ctx).stopping)
         throw Error('请先等待本轮结束。');
@@ -521,12 +630,13 @@ export function registerGoalV3(pi, options = {}) {
           throw Error('请先核实未决动作，再运行 /goal reconcile ' + g.id);
         g = { ...g, pendingActions: [] };
       }
-      const next = reviseV3(g, cmd, now());
-      if (cmd.action === 'update' || cmd.action === 'resume') next.receipts = [];
+      const next = transition(g, reviseV3(g, cmd, now()));
+      if (cmd.action === 'update') next.receipts = [];
       if (next.status === 'active') return begin(ctx, next);
       save(next);
       notify(ctx, summary(next));
     } catch (error) {
+      if (panelCommand) throw error;
       notify(ctx, error.message, 'warning');
     }
   }
@@ -538,6 +648,9 @@ export function registerGoalV3(pi, options = {}) {
   legacy.registerTool = (def) =>
     pi.registerTool({
       ...def,
+      ...(def.name === 'update_goal' ? {
+        parameters: { ...def.parameters, properties: { ...def.parameters.properties, items: itemSchema } },
+      } : {}),
       execute: async (id, input, signal, update, ctx) => {
         const s = read(ctx);
         if (collision || child(ctx) || signal?.aborted || s.conflict) throw Error('目标不可用。');
@@ -562,7 +675,11 @@ export function registerGoalV3(pi, options = {}) {
           throw Error('无有效的运行目标。');
         if (input.status === 'active') {
           const progress = checkedText(input.progress);
-          if (progress !== live.goal.progress) record(live, 'progress', { progress });
+          const items = updateItems(live.goal, input);
+          const integrated = live.goal.needsIntegration && items.items?.length &&
+            !live.host.hasChildren?.() && !live.goal.pendingActions.some(a => a.name === 'Agent');
+          if (progress !== live.goal.progress || Object.keys(items).length)
+            record(live, 'progress', { progress, ...items, ...(integrated ? { needsIntegration: false } : {}) });
           return details(live.goal);
         }
         if (!['blocked', 'paused'].includes(input.status)) throw Error('请单独直调 complete_goal。');
@@ -584,6 +701,7 @@ export function registerGoalV3(pi, options = {}) {
   pi.on('session_tree', restore);
   pi.on('session_shutdown', (_, ctx) => {
     const r = live;
+    unbindPanel();
     discardIntent();
     confirmation = undefined;
     if (r) {
@@ -599,6 +717,7 @@ export function registerGoalV3(pi, options = {}) {
   pi.on('input', (e, ctx) => {
     discardIntent();
     if (e.source === 'extension' || child(ctx) || collision) return;
+    pendingResume = undefined;
     if (stopText(e.text)) {
       confirmation = undefined;
       if (live) {
@@ -713,13 +832,14 @@ export function registerGoalV3(pi, options = {}) {
   pi.on('agent_settled', () => {
     discardIntent();
     releaseOffered();
+    afterSettlement();
   });
   pi.registerTool({
     name: 'complete_goal',
     label: '提交 Goal 验收',
     exposure: 'model-only',
     defaultActive: false,
-    description: 'Submit the final user-facing result and verifiable evidence as the only tool call.',
+    description: 'Submit the final user-facing result and verifiable evidence as the only tool call. After delegation, collect all reports and call update_goal with progress and the full items checklist before submitting.',
     parameters: {
       type: 'object',
       properties: {
@@ -743,12 +863,21 @@ export function registerGoalV3(pi, options = {}) {
     owns,
     halt,
     record,
-    dispose,
+    dispose(r) {
+      try {
+        if (r.goal.removeRequested && owns(r, r.ctx)) {
+          finishRemoval(r.ctx, r.goal);
+        }
+      } finally { dispose(r); }
+    },
     now,
     apiError,
     finish,
     admit(r, action, ctx) {
-      record(r, 'pending', { pendingActions: [...r.goal.pendingActions, action] });
+      record(r, 'pending', {
+        pendingActions: [...r.goal.pendingActions, action],
+        ...(action.name === 'Agent' ? { needsIntegration: true } : {}),
+      });
       return open(r, ctx);
     },
     inspect: (r, e) => options.inspect?.({ goal: structuredClone(r.goal), event: e }),

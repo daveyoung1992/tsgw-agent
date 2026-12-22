@@ -1,3 +1,5 @@
+import { validateItems } from './goal-panel.js';
+
 const MAX_CHECKS = 32;
 const MAX_FACTS = 256;
 const MAX_REPORTS = 128;
@@ -204,6 +206,17 @@ export function assess(g, candidate, verification) {
   if (verification?.failed !== undefined && verification.failed !== false) {
     return assessment('tool', '可信工具核验报告失败或异常，请核对回执。');
   }
+  // Self-reported items constrain completion but never satisfy a host check.
+  if (g.needsIntegration) return assessment('items', '主代理须汇总子任务结果并更新完整验收清单。');
+  let items;
+  try {
+    items = validateItems(g.items);
+  } catch (error) {
+    return assessment('items', error.message);
+  }
+  const pending = items.filter((item) => !item.done);
+  if (pending.length)
+    return assessment('items', `必需清单尚未完成（${pending.map((item) => item.id).join('、')}）。`);
   if (!checks.length) return assessment('self');
 
   const tools = checks.filter((check) => check.kind === 'tool');

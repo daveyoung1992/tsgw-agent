@@ -65,6 +65,8 @@ export function registerManagedGoal(pi) {
         typeof bindAttempts === 'function',
       activeInput: channel.activeInput,
       hasChildren: channel.hasChildren,
+      childCount: channel.childCount,
+      registerPanel: channel.registerPanel,
       subscribeStop: channel.subscribeStop,
       stopEpoch: () => epoch,
       principal: (c) => (c.hasUI && typeof c.ui?.confirm === 'function' ? sessionPrincipal(c) : undefined),

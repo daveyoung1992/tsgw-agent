@@ -1,4 +1,5 @@
 import { budgetLabel, countUsage } from './goal-state.js';
+import { tokenPatch } from './goal-panel.js';
 import { limitsOf } from './goal-v3-state.js';
 
 export const stopText = (text) =>
@@ -100,6 +101,10 @@ export function summary(g) {
       (g.transportMeasured ? g.attempts + '/' + g.turns : '未观测'),
     g.limits.length && '触限 ' + g.limits.join('、'),
     g.progress && '进度 ' + g.progress,
+    g.items?.length &&
+      '必需清单（模型自查）\n' +
+        g.items.map((item) => `${item.done ? '[x]' : '[ ]'} ${item.id} · ${item.title}`).join('\n'),
+    g.needsIntegration && '主代理须汇总子任务结果并更新完整验收清单。',
     g.reason && '原因 ' + g.reason,
     pending && '待核查 ' + pending + ' · /goal reconcile ' + g.id,
     g.checks.length && '必需验收 ' + g.checks.map((c) => c.label).join('、'),
@@ -138,10 +143,14 @@ export function prompt(g) {
           workflow,
         ]
       : []),
-    'Record concrete progress via update_goal. If waiting or denied, pause or block with a reason. For success use complete_goal directly as the ONLY tool in its response, with the final answer in result and specific evidence and limitations in evidence. Do not announce success beforehand. Do not use Codemode to finish.',
+    'For multi-step goals, break the objective into required, verifiable deliverables early. Use update_goal with status active, concrete progress and the full items list. Simple goals may omit items. Keep all ids and titles stable. Mark done only with specific evidence for that item. Reopen it if verification no longer holds.',
+    'After delegation, the main agent must wait for all subagents, collect and verify their results, resolve remaining work and check the whole objective. Then call update_goal with progress and the full nonempty items list before finishing. If waiting for the user or denied, pause or block with a reason.',
+    'After every required item is verified and recorded, use complete_goal directly as the ONLY tool in its response, with the final answer in result and specific evidence and limitations in evidence. Do not announce success beforehand. Do not use Codemode to finish.',
     JSON.stringify({
       objective: g.objective,
       checkpoint: g.progress,
+      items: g.items ?? [],
+      needsIntegration: !!g.needsIntegration,
       limits: budgetLabel(g),
       deadline: deadline(g),
       checks: g.checks,
@@ -168,8 +177,10 @@ export function meter(g, message, raw, now) {
   const cancelled = message.stopReason === 'aborted';
   const used = Math.max(valid(total) ? total : 0, sum);
   if (!valid(used + g.used)) throw Error('用量超出可记录范围');
+  const usage = known && split ? { input: sum - parts[1], output: parts[1] } : null;
   const patch = {
-    ...countUsage(g, used, known && split ? parts[1] : undefined),
+    ...countUsage(g, used, usage?.output),
+    ...(cancelled && !used ? {} : tokenPatch(g, usage)),
     requests: g.requests + Number(!cancelled),
     unknown: g.unknown + Number(!known && !cancelled),
     cancelled: g.cancelled + Number(cancelled),

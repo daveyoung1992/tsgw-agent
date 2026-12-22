@@ -1,3 +1,4 @@
+import { validateItems } from './goal-panel.js';
 import {
   ENTRY,
   budgetUsed,
@@ -134,6 +135,19 @@ function validate(g, type) {
       (g.review !== null && !record(g.review))
     )
       throw Error('Goal v3 状态异常。');
+    const items = validateItems(g.items);
+    if (g.status === 'complete' && (g.needsIntegration || items.some((item) => !item.done)))
+      throw Error('必需清单尚未完成。');
+    if (g.elapsedMs !== undefined && !counter(g.elapsedMs)) throw Error('Goal 累计时间无效。');
+    if (g.activeSince != null) timestamp(g.activeSince);
+    if (g.inputTokens !== undefined || g.outputTokens !== undefined) {
+      const unknown = g.inputTokens === null && g.outputTokens === null;
+      if (
+        !unknown &&
+        (!counter(g.inputTokens) || !counter(g.outputTokens) || g.inputTokens + g.outputTokens !== g.used)
+      )
+        throw Error('Goal 输入输出计量异常。');
+    }
     if (g.status === 'complete' && (!g.result.trim() || !g.evidence.trim()))
       throw Error('Goal 交付或证据缺失。');
     if ((cleared || g.status === 'complete') && g.pendingActions.length) throw Error('目标仍有待核查动作。');
@@ -247,6 +261,8 @@ export function reviseV3(g, cmd, now = Date.now()) {
       ...options,
       objective: checkedText(objective, 4000),
       contentRevision: g.contentRevision + 1,
+      ...(g.items === undefined ? {} : { items: [] }),
+      ...(g.needsIntegration === undefined ? {} : { needsIntegration: false }),
       status: 'paused',
       progress: '',
       checkpoint: '',
@@ -266,6 +282,7 @@ export function reviseV3(g, cmd, now = Date.now()) {
     throw Error('时钟回退，请核对后重新指定 --deadline。');
   const next = change('resumed', {
     ...options,
+    receipts: [],
     deadlineAt: durationMs === undefined ? g.deadlineAt : timestamp(now + duration(durationMs)),
     status: 'active',
     reason: '',
