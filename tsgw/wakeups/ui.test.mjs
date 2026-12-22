@@ -476,6 +476,8 @@ test("isolated browser exercises the production component with no real sessions"
         try {
           await page.getByRole("button", { name: new RegExp(wakeupText(locale, "title")) }).click();
           await page.getByRole("region", { name: /^Wakeups|^唤醒|^喚醒/ }).waitFor();
+          // The region mounts before the asynchronous list. Measure the populated panel.
+          await page.locator(".panel").getByText(wakeupText(locale, "unsaved"), { exact: true }).waitFor();
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `${locale}/${width}: page overflow`);
           assert.equal(await page.locator(".body").evaluate(node => node.scrollWidth > node.clientWidth), false, `${locale}/${width}: panel overflow`);
           assert.equal(await page.getByRole("button", { name: wakeupText(locale, "close"), exact: true }).evaluate(node => node === document.activeElement), true);
