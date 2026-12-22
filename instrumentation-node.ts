@@ -24,6 +24,10 @@ export function registerNodeInstrumentation(): void {
   // for every connection to end, without a timeout. SSE streams only end when
   // the client disconnects, so close them here or the process never exits.
   const shutdownStreams = () => closeAllAgentEventStreams();
+  void import("@/tsgw/cron/server").then(({ startConfiguredCron, stopCron }) => {
+    startConfiguredCron();
+    for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { void stopCron().catch(() => {}); });
+  }).catch(() => console.error("[pi-web] Cron initialization unavailable"));
   process.on("SIGINT", shutdownStreams);
   process.on("SIGTERM", shutdownStreams);
 

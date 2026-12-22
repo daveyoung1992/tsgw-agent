@@ -24,6 +24,7 @@ import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
 import { AgentMiniStrip } from "./AgentMiniStrip";
 import { AgentSessionPanel, sessionTitle } from "./AgentSessionPanel";
 import { WakeupPanelTrigger } from "@/tsgw/wakeups";
+import { CronPanelTrigger, useCronAvailability } from "@/tsgw/cron";
 import { DebugPanelBoundary } from "./DebugPanelBoundary";
 import { SessionChatPanel } from "./SessionChatPanel";
 import { newTerminalTab, nextTerminalNumber, restoreTerminalTabs, terminalTabLabel, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
@@ -139,7 +140,9 @@ export function AppShell() {
   useFontPreferences();
   const { locale, t: translate } = useI18n();
   const isMobile = useIsMobile();
-  const isNarrowMobile = useIsNarrowMobile();
+  const cron = useCronAvailability();
+  // With another fixed button, use More even on wider phones with all actions present.
+  const isNarrowMobile = useIsNarrowMobile() || (isMobile && !!cron);
   useViewportHeight();
 
   // Once the user has granted notification permission, register a Web Push
@@ -2564,6 +2567,9 @@ export function AppShell() {
             open={activeTopPanel === "wakeups"} panelHost={wakeupPanelHost}
             onToggle={() => { setMobileToolbarMoreOpen(false); toggleTopPanel("wakeups"); }}
             onClose={closeWakeupPanel} />
+          {cron && <CronPanelTrigger initial={cron} sessions={sessionsWithSelection}
+            onOpen={() => { setMobileToolbarMoreOpen(false); setActiveTopPanel(null); }}
+            onSession={(session, entryId) => handleSelectSession(session, false, entryId)} />}
           {isMobile && (
             <div
               ref={mobileToolbarRef}

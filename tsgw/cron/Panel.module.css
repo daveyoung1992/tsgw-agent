@@ -1,0 +1,129 @@
+.trigger {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--top-bar-height, 44px);
+  height: var(--top-bar-height, 44px);
+  padding: 0;
+  border: none;
+  border-right: 1px solid var(--border);
+  color: var(--text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+.trigger:hover, .trigger[aria-expanded="true"] { color: var(--text); background: var(--bg-hover); }
+.badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  padding: 0 3px;
+  font: 600 10px/14px system-ui, sans-serif;
+  border-radius: 9px;
+  color: var(--accent-contrast);
+  background: var(--accent);
+}
+.dialog {
+  position: fixed;
+  inset: 0 0 auto;
+  margin: min(6vh, 48px) auto 0;
+  width: min(720px, 94vw);
+  max-width: 100%;
+  max-height: calc(var(--app-viewport-height, 100dvh) - min(12vh, 96px));
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-panel);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  box-shadow: 0 16px 64px rgb(0 0 0 / 20%);
+}
+.dialog[open] { display: flex; flex-direction: column; }
+.dialog::backdrop { background: rgb(0 0 0 / 38%); }
+.dialog, .dialog * { box-sizing: border-box; min-width: 0; }
+.dialog :is(h2, h3, h4, p, fieldset) { margin: 0; }
+.dialog :is(h2, h3, h4) { font-weight: 600; font-size: 1em; }
+.dialog h2 { font-size: 17px; margin-right: auto; }
+.dialog h3 { font-size: 15px; flex: 1 1 9em; }
+.dialog :is(p, label, strong) { color: var(--text-muted); }
+.dialog strong { font-size: 13px; font-weight: 500; }
+.dialog a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.dialog [data-result="healthy"] { color: var(--success); }
+.dialog :is(.warning, [data-result="unknown"], [data-result="error"]) { color: var(--warning); }
+.dialog :is(.danger, [role="alert"], [data-result="unhealthy"]) { color: var(--danger); }
+.dialog > :is(header, nav, p) { flex: none; padding: 6px 16px; }
+.dialog > p { max-height: 18vh; overflow: auto; }
+.dialog nav { border-bottom: 1px solid var(--border); }
+.dialog nav button { flex: 1; }
+.scroll {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.card section { padding-top: 10px; border-top: 1px solid var(--border); }
+.card section p { margin-top: 6px; }
+.card .content { white-space: pre-wrap; color: var(--text); }
+.end { display: inline-block; width: 1px; height: 1em; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 12px;
+  padding: 0;
+  border: none;
+}
+.date { display: inline-block; margin-right: 1em; font-variant-numeric: tabular-nums; }
+.dialog :is(button, input, select) {
+  min-height: 34px;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 10px;
+  color: var(--text);
+  background: var(--bg-panel);
+  font: inherit;
+}
+.dialog :is(input:not([type="checkbox"]), select) { display: block; margin-top: 4px; width: 100%; }
+.dialog input[type="checkbox"] { width: 18px; accent-color: var(--accent); }
+.dialog button { cursor: pointer; }
+.dialog button:hover:enabled { background: var(--bg-hover); }
+.dialog button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; background: var(--bg); }
+.dialog button.primary { color: var(--accent-contrast); border-color: transparent; background: var(--accent); }
+.dialog button.primary:hover:enabled { background: var(--accent-hover); }
+.dialog :disabled { opacity: 0.55; cursor: default; }
+.dialog :focus-visible, .trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 640px), (pointer: coarse) {
+  .dialog :is(button, input:not([type="checkbox"]), select, label.row) { min-height: 44px; }
+  .dialog :is(input, select) { font-size: 16px; }
+  .dialog a { display: flex; align-items: center; min-height: 44px; }
+}
+@media (max-width: 640px), (max-height: 500px) {
+  .dialog {
+    margin: 0;
+    width: 100%;
+    height: var(--app-viewport-height, 100dvh);
+    max-height: var(--app-viewport-height, 100dvh);
+    border: 0;
+    border-radius: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .dialog > :is(header, nav, p) { padding: 4px 10px; }
+  .row { gap: 6px; }
+  .card, .scroll { padding: 10px; }
+  .card .row button { flex: 1 1 auto; }
+}

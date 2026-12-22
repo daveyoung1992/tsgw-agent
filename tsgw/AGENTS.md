@@ -28,6 +28,7 @@
 | [debug](debug/AGENTS.md) | `index.ts`：`DebugPage` | [当前界面与数据边界](debug/DESIGN.md) |
 | [cors](cors/AGENTS.md) | `index.ts`：Origin 匹配、Host 合并、CORS proxy 包装 | [配置与接入](cors/README.md) |
 | [agent-tracing](agent-tracing/AGENTS.md) | `sdk-runtime.ts`：SDK stream 认证标记；运行时 tracing 已停用 | 模块规则 |
+| [cron](cron/AGENTS.md) | `server.ts` Node-only Router host | [Integration](cron/AGENTS.md) |
 | [wakeups](wakeups/AGENTS.md) | `index.ts`：全局状态入口／类型；`server.ts`：工具、runtime、observer、查询与终态清理 | [行为与设计](../docs/tsgw-wakeups-design.md)；[调用技能](wakeups/skills/tsgw-session-wakeup/SKILL.md) |
 
 ## 接入与上游改动清单

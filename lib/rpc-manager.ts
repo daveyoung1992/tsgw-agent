@@ -3,6 +3,8 @@ import { createAgentSessionServices, createEventBus, getAgentDir, initTheme, Ses
 import { randomUUID } from "crypto";
 import { existsSync } from "fs";
 import { createAgentSessionWithRuntimeStreamAuth } from "../tsgw/agent-tracing/sdk-runtime";
+import { attachCron } from "../tsgw/cron/bridge";
+import { writeUnflushedSession } from "./session-file-write";
 import { createSessionOwnerAccess, createWakeupExtension, getWakeupRuntime } from "../tsgw/wakeups/server";
 import { createSessionManagementExtension } from "../tsgw/session-management";
 import { llamaCppExtension } from "./pi-sdk-internals";
@@ -176,6 +178,14 @@ export function steerSubagent(sessionId: string, message: string) {
 
 export function abortSubagent(sessionId: string) {
   return SUBAGENT_CONTROLLER.abort(sessionId);
+}
+
+export function cronSessions() {
+  return {
+    getSession: getRpcSession,
+    hasOwner: (id: string) => Boolean(getRpcSession(id)?.isAlive() || getLocks().has(id) || closingRpcSessionWait(id)),
+    reopenSession: async (id: string, file: string) => (await startRpcSession(id, file, undefined, { requireExistingSession: true })).session,
+  };
 }
 
 export function initializeWakeups() {
@@ -1134,6 +1144,25 @@ export async function startRpcSession(
         : {}),
     });
     const realSessionId = inner.sessionId as string;
+    if (!chatOnly && !subagentResources && !isSideChat) {
+      attachCron(eventBus, () => wrapper.isAlive() ? { sessionId: inner.sessionId, cwd: sessionCwd } : undefined,
+        async (action, input, source) => {
+          // An extension command can precede the first user message. Only a
+          // brand-new ordinary source may persist its initial SDK buffer here.
+          const mode = (input.binding as { mode?: string } | undefined)?.mode;
+          if (!sessionFile && ["create", "rebind", "update"].includes(action) && mode === "source") {
+            const manager = inner.sessionManager;
+            const file = manager.getSessionFile();
+            if (file && !existsSync(file) && !manager.getEntries().some(entry => entry.type === "message") &&
+                writeUnflushedSession(manager, file, 0o600)) {
+              manager.setSessionFile(file);
+              cacheSessionPath(inner.sessionId, file);
+              invalidateSessionListCache();
+            }
+          }
+          return (await import("../tsgw/cron/server")).cronCall(action, input, source);
+        });
+    }
     registerRpcWrapper(wrapper);
     recordStartRegisteredId(sessionId, realSessionId);
 
