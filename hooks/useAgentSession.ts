@@ -40,7 +40,8 @@ import { formatSessionSummary } from "@/lib/session-stats-format";
 import { userMessageKey } from "@/lib/prompt-recovery";
 import { carryMessageKeys, messageRenderKeys, withLiveUserEntryId, type DeliveredUserMessage } from "@/lib/message-keys";
 import { createIdleMessageReads, entriesAfter } from "@/lib/idle-message-read";
-import { isHiddenCustomMessage } from "@/lib/message-display";
+import { goalDeliveryId, isHiddenCustomMessage } from "@/lib/message-display";
+import { isRecord } from "@/lib/is-record";
 import type { DebugClientSession } from "@/lib/debug-types";
 import { peekPageId } from "@/lib/page-debug";
 import type { Translate } from "@/lib/i18n/types";
@@ -1211,7 +1212,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (promptRunIdRef.current !== runId) return;
     const readSeqBefore = sessionReadSeqRef.current;
     try {
-      if (sid) await loadSession(sid);
+      if (sid) {
+        // We missed settlement. A read from agent_end can predate boundary entries.
+        invalidateSessionReads(sid);
+        await loadSession(sid);
+      }
     } finally {
       if (promptRunIdRef.current !== runId) return;
       // The server is idle: an unconfirmed send of this run either is in the
@@ -1506,18 +1511,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "agent_settled": {
         const agentWasActive = sdkAgentActiveRef.current;
         sdkAgentActiveRef.current = false;
+        // agent_before_settle can append a Goal delivery after agent_end. Its
+        // entry_appended never crosses the wire. Read the committed branch now,
+        // even when prompt_done still owns the UI completion notification.
+        const sid = sessionIdRef.current;
+        if (sid && (agentWasActive || rpcPromptPendingRef.current)) {
+          invalidateSessionReads(sid);
+          void loadSession(sid);
+        }
         if (!agentWasActive || rpcPromptPendingRef.current) break;
 
-        const sid = sessionIdRef.current;
         const wasRunning = settleUiStage();
         setIsCompacting(false);
-        if (sid) {
-          // agent_end already let go of the older reads, and the read it started
-          // came after the end: only with none since does one predate it.
-          if (sessionReadSeqRef.current === readsBeforeRunEndRef.current) invalidateSessionReads(sid);
-          void loadSession(sid);
-          scheduleEventStreamClose(sid);
-        }
+        if (sid) scheduleEventStreamClose(sid);
         if (wasRunning) {
           onAgentEnd?.({ aborted: event.aborted === true, ...(event.subagentsActive === true ? { subagentsActive: true } : {}) });
         }
@@ -1629,7 +1635,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         } else {
           // pi's notices.* (#1265): the wrapper sends them beside the message.
           const notices = event.transcriptNotices;
-          setMessages((prev) => [...prev, withTranscriptNotices(normalizeToolCalls(completed), notices)]);
+          // Manual Goal completion uses sendMessage. Its entry can already be
+          // in a reconnect snapshot, with a different persistence timestamp.
+          const goalId = goalDeliveryId(completed);
+          const revision = completed.role === "custom" && isRecord(completed.details) ? completed.details.revision : undefined;
+          setMessages((prev) => {
+            if (goalId && prev.some((m) => m.role === "custom" && goalDeliveryId(m) === goalId
+              && isRecord(m.details) && m.details.revision === revision)) return prev;
+            return [...prev, withTranscriptNotices(normalizeToolCalls(completed), notices)];
+          });
           if (completed.role === "toolResult") {
             const callId = (completed as ToolResultMessage).toolCallId;
             setToolClocks((prev) => withoutToolClock(prev, callId));

@@ -840,7 +840,7 @@ function turnAnchorShape(entry: SessionEntry): TurnAnchorMessage | null {
     case "branch_summary":
       return entry.summary ? { role: "user" } : null;
     case "custom_message":
-      return { role: "custom", customType: entry.customType, display: entry.display };
+      return { role: "custom", customType: entry.customType, display: entry.display, details: entry.details, content: entry.content };
     default:
       return null;
   }

@@ -109,6 +109,8 @@ type StoredSubagentExecution = {
    * first run's `createdAt`. Absent on a run stored before a hot reload.
    */
   dispatchedAt?: number;
+  /** Read an in-flight run before the foreground Agent tool has returned its child id. */
+  manager?: SessionManager;
 };
 
 /** A run's completion `notifyParent()` is delivering; `since` is absent on one added before a hot reload. */
@@ -641,7 +643,7 @@ export function createSubagentController(
     const sessionId = initialRun.sessionId;
     let resolveCompletion!: (run: SubagentRunInfo) => void;
     const completion = new Promise<SubagentRunInfo>((resolve) => { resolveCompletion = resolve; });
-    const stored: StoredSubagentExecution = { run: initialRun, completion, abortRequested: false, dispatchedAt: Date.now() };
+    const stored: StoredSubagentExecution = { run: initialRun, completion, abortRequested: false, dispatchedAt: Date.now(), manager };
     getSubagentRuns().set(sessionId, stored);
     onUpdate?.(initialRun);
     dependencies.invalidateSessionList();
@@ -734,7 +736,10 @@ export function createSubagentController(
     let queued: ReturnType<SubagentQueue<SubagentRunInfo>["enqueue"]>;
     try {
       queued = getSubagentQueue().enqueue(parentSessionId, readSubagentSettings().maxConcurrent, execute, (state) => {
-        if (state === "queued") manager.appendCustomEntry(SUBAGENT_STATUS_TYPE, { version: 1, status: "queued" });
+        // Resume reuses the original metadata. Keep the dispatch identity on each run's own boundary.
+        if (state === "queued") manager.appendCustomEntry(SUBAGENT_STATUS_TYPE, {
+          version: 1, status: "queued", parentToolCallId: initialRun.parentToolCallId, dispatchedAt: stored.dispatchedAt,
+        });
         stored.run = { ...stored.run, status: state };
         onUpdate?.(stored.run);
         dependencies.invalidateSessionList();

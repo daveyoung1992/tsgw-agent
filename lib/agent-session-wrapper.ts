@@ -6,7 +6,7 @@ import { randomUUID } from "crypto";
 import { existsSync, readFileSync, statSync } from "fs";
 import { dirname } from "path";
 import { isDeepStrictEqual } from "util";
-import { attachGoalControl, goalDrafts } from "../tsgw/goal-control";
+import { attachGoalControl, createChildUsageReader, goalDrafts } from "../tsgw/goal-control";
 import { logAgentEventError } from "../tsgw/cat-monitoring";
 import { createWakeupObserver, peekWakeupRuntime } from "../tsgw/wakeups/server";
 import { validateAgentImages } from "./image-attachments";
@@ -460,6 +460,7 @@ export class AgentSessionWrapper {
           || this.parkedDuringCompaction.length > 0 || inner.pendingMessageCount > 0,
         hasChildren: () => hasUnsettledSubagentRun(this.sessionId),
         childCount: () => countUnsettledSubagentRuns(this.sessionId),
+        childUsage: createChildUsageReader(inner.sessionManager),
       }, event => this.emitPiWeb(event));
     }
     this.exactSystemPrompt = options.exactSystemPrompt;

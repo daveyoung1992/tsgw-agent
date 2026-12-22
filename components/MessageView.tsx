@@ -12,7 +12,7 @@ import { copyText } from "@/lib/clipboard";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { parseCompactionSummary } from "@/lib/compaction-summary";
-import { getAssistantErrorMessage, getThinkingPreview, hasAssistantAnswer, isAssistantAborted, isAssistantTruncated, isEmptyThinkingBlock, splitThinkingPieces } from "@/lib/message-display";
+import { getAssistantErrorMessage, getThinkingPreview, goalDeliveryId, hasAssistantAnswer, isAssistantAborted, isAssistantTruncated, isEmptyThinkingBlock, splitThinkingPieces } from "@/lib/message-display";
 import { imageSrc } from "@/lib/image-content";
 import { stripAnsi } from "@/lib/ansi";
 import { sliceText } from "@/lib/text-cut";
@@ -381,6 +381,14 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     if ((message as CustomMessage).customType === "compaction") {
       return <CompactionMessageView message={message as CustomMessage} />;
     }
+    const goalId = goalDeliveryId(message);
+    if (goalId) {
+      return <AssistantMessageView
+        goalId={goalId}
+        message={{ role: "assistant", provider: "", model: "", timestamp: message.timestamp, content: [{ type: "text", text: getMessageText(message.content) }] }}
+        entryId={entryId} cwd={cwd} onOpenFile={onOpenFile} showTimestamp
+      />;
+    }
     return <CustomMessageView message={message as CustomMessage} cwd={cwd} onOpenFile={onOpenFile} />;
   }
   if (message.role === "bashExecution") {
@@ -653,6 +661,7 @@ export function AssistantMessageHeader({ modelName, estimatedTokens = 0, tps = n
 
 function AssistantMessageView({
   message,
+  goalId,
   isStreaming,
   toolResults,
   toolClocks,
@@ -672,6 +681,7 @@ function AssistantMessageView({
   compactError,
 }: {
   message: AssistantMessage;
+  goalId?: string;
   isStreaming?: boolean;
   toolResults?: Map<string, ToolResultMessage>;
   toolClocks?: ToolClocks;
@@ -828,16 +838,17 @@ function AssistantMessageView({
   return (
     <div
       data-message-role="assistant"
+      data-goal-delivery={goalId}
       data-entry-id={entryId}
       style={{ marginBottom: 16 }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      <AssistantMessageHeader
+      {!goalId && <AssistantMessageHeader
         modelName={message.provider ? getModelDisplayName(message.provider, message.model, modelNames) : undefined}
         estimatedTokens={isStreaming ? Math.round(estimatedTokens) : 0}
         tps={isStreaming ? tps : null}
-      />
+      />}
 
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {/* Not keyed by the entry id: a message of this run gets one when the file is

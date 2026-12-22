@@ -26,6 +26,7 @@ import {
   countToolCallBlocks,
   getDisplayableAssistantBlocks,
   getTurnAnchors,
+  goalDeliveryId,
   hasAssistantAnswer,
   hasTurnRef,
   isHiddenCustomMessage,
@@ -215,6 +216,13 @@ function NewSessionUpdateLink({
       </a>
     </>
   );
+}
+
+function deliveredGoalId(messages: AgentMessage[]): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const id = goalDeliveryId(messages[i]);
+    if (id) return id;
+  }
 }
 
 function hasFinalAssistantAnswer(message: AgentMessage): boolean {
@@ -1532,7 +1540,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         )}
         {session && !panel && !isHiddenRelation(session.relation) && toolPreset !== "none" && (
           <div style={{ flexShrink: 0, minWidth: 0, paddingLeft: CHAT_COLUMN_PADDING, paddingRight: `calc(${isMobile ? CHAT_COLUMN_PADDING : CHAT_COLUMN_PADDING + CHAT_MINIMAP_WIDTH}px + var(--chat-scrollbar, 0px))` }}>
-            <GoalPanel key={session.id} sessionId={session.id} />
+            <GoalPanel key={session.id} sessionId={session.id} deliveredGoalId={deliveredGoalId(messages)} />
           </div>
         )}
         {chatInputElement}

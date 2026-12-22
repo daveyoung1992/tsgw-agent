@@ -212,8 +212,9 @@ function GoalPanelContent({ goal, action, busy, error }: Omit<PanelState, "goal"
   );
 }
 
-export function GoalPanel({ sessionId }: { sessionId: string }) {
+export function GoalPanel({ sessionId, deliveredGoalId }: { sessionId: string; deliveredGoalId?: string }) {
   const state = useGoalPanel(sessionId);
   if (!state.goal) return null;
+  if (state.goal.status === "complete" && deliveredGoalId === state.goal.id) return null;
   return <GoalPanelContent key={JSON.stringify([sessionId, state.goal.id])} {...state} goal={state.goal} />;
 }

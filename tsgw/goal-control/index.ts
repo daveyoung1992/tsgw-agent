@@ -1,6 +1,8 @@
 import { AgentSession, type EventBus, type SessionManager } from "@earendil-works/pi-coding-agent";
 import { goalPanel, type GoalPanelEvent, type GoalPanelProvider } from "./panel";
 import { attemptBinding, type BindAttempts } from "./attempts";
+import { emptyChildUsage, type ChildUsage } from "./child-usage";
+export { createChildUsageReader, type ChildUsage } from "./child-usage";
 export type { GoalPanelEvent, GoalPanelProvider, GoalView } from "./panel";
 export { goalDrafts } from "./drafts";
 
@@ -11,6 +13,8 @@ export interface GoalControl {
   activeInput(): boolean;
   hasChildren(): boolean;
   childCount?(): number;
+  /** Built-in Agent runs dispatched on this branch since the Goal began (Unix ms, inclusive). */
+  childUsage?(sinceMs: number): ChildUsage;
   registerPanel?(provider: GoalPanelProvider): () => void;
   subscribeStop(listener: StopListener): () => void;
   readonly bindAttempts?: BindAttempts;
@@ -24,7 +28,7 @@ type Request = { sessionId: string; accept(control: GoalControl): void };
 export function attachGoalControl(
   bus: Pick<EventBus, "on">,
   session: { readonly sessionId: string; readonly sessionManager: SessionManager },
-  state: Pick<GoalControl, "activeInput" | "hasChildren" | "childCount" | "enter" | "stopAndRecall">,
+  state: Pick<GoalControl, "activeInput" | "hasChildren" | "childCount" | "childUsage" | "enter" | "stopAndRecall">,
   publish: (event: GoalPanelEvent) => void,
 ) {
   const panel = goalPanel(session.sessionManager, publish);
@@ -46,6 +50,14 @@ export function attachGoalControl(
       activeInput: () => stale() || stopping || preparing || state.activeInput(),
       hasChildren: () => stale() || state.hasChildren(),
       childCount: () => stale() ? 0 : state.childCount?.() ?? Number(state.hasChildren()),
+      childUsage(sinceMs: number) {
+        if (stale() || !Number.isSafeInteger(sinceMs) || sinceMs < 0) return emptyChildUsage(true);
+        try {
+          return state.childUsage?.(sinceMs) ?? emptyChildUsage(true);
+        } catch {
+          return emptyChildUsage(true);
+        }
+      },
       registerPanel(provider: GoalPanelProvider) {
         if (stale() || stopping) throw new Error("Goal control unavailable");
         return panel.register(provider);

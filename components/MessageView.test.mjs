@@ -925,6 +925,34 @@ test("marks apply_patch returned failures as errors even when isError is unset",
   assert.doesNotMatch(html, /border:1px solid rgba\(34,197,94,0\.25\)/);
 });
 
+test("completed Goal entries render the delivery and stats as assistant Markdown without a custom card", () => {
+  const details = { goalId: "g1", revision: 7 };
+  const content = "## 交付\n\n**已完成**\n\n耗时 12s · 42 tokens";
+  const message = { role: "custom", customType: "goal-v3-summary", display: true, content, details: { ...details, status: "complete" } };
+  const legacy = { ...message, details, content: `Goal · complete · 任务\n\n${content}` };
+  for (const entry of [message, legacy]) {
+    const html = renderMessage(entry, { entryId: "e7" });
+    assert.match(html, /data-goal-delivery="g1"/);
+    assert.match(html, /data-message-role="assistant"/);
+    assert.match(html, /data-entry-id="e7"/);
+    assert.match(html, /<h2[^>]*>交付<\/h2>/);
+    assert.match(html, /<strong>已完成<\/strong>/);
+    assert.equal(html.match(/耗时 12s · 42 tokens/g)?.length, 1);
+    assert.match(html, /Copy message/);
+    assert.doesNotMatch(html, /goal-v3-summary|markdown-custom-message|aria-expanded/);
+  }
+  for (const other of [
+    { ...legacy, details: { ...details, status: "blocked" } },
+    { ...legacy, content: "Goal · paused · 任务" },
+    { ...legacy, customType: "another-extension" },
+    { ...message, content: " " },
+  ]) {
+    const html = renderMessage(other);
+    assert.doesNotMatch(html, /data-goal-delivery/);
+    assert.match(html, /aria-expanded="true"/);
+  }
+});
+
 test("collapses a displayed custom message from its header alone", () => {
   const custom = (props) => renderMessage({
     role: "custom",

@@ -43,8 +43,9 @@ async function bundleFixture(directory) {
       if (!streams.has(sessionId)) streams.set(sessionId, {});
       receiveGoalPanel(sessionId, streams.get(sessionId), { type: 'goal_panel', binding: 'fixture-binding', goal });
     };
+    window.goalFixture.deliver = goalId => { window.goalFixture.deliveredGoalId = goalId; };
     window.goalFixture.select = sessionId => root.render(React.createElement(I18nProvider, null,
-      React.createElement(GoalPanel, { sessionId, key: sessionId })));`);
+      React.createElement(GoalPanel, { sessionId, key: sessionId, deliveredGoalId: window.goalFixture.deliveredGoalId })));`);
   const { webpack } = require("next/dist/compiled/webpack/webpack");
   const compiler = webpack({
     mode: "development", devtool: false, cache: false, target: "web", entry,
@@ -237,6 +238,11 @@ test("Goal panel browser interactions with isolated snapshots and command respon
         assert.equal(await page.locator("#composer").inputValue(), "");
         assert.deepEqual(errors, []);
         assert.deepEqual(outgoing, []);
+
+        await sample(page, completed);
+        await page.evaluate(goalId => window.goalFixture.deliver(goalId), completed.id);
+        await page.evaluate(id => window.goalFixture.select(id), sessionId);
+        await panel.waitFor({ state: "detached" });
       } finally {
         await page.close();
       }

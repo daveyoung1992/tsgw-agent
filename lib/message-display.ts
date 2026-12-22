@@ -1,4 +1,5 @@
 import { stripAnsi } from "./ansi";
+import { isRecord } from "./is-record";
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, ThinkingContent, ToolCallContent } from "./types";
 
 interface DisplayOptions {
@@ -79,6 +80,19 @@ export interface TurnAnchorMessage {
   customType?: string;
   display?: boolean;
   stopReason?: string;
+  content?: unknown;
+  details?: unknown;
+}
+
+/** Older Router summaries encode completion only in the first line. Explicit status wins. */
+export function goalDeliveryId(message: TurnAnchorMessage): string | undefined {
+  if (message.role !== "custom" || message.customType !== "goal-v3-summary" || !message.display) return;
+  const { details, content } = message;
+  if (!isRecord(details) || typeof details.goalId !== "string" || !details.goalId.trim()
+    || typeof content !== "string" || !content.trim()) return;
+  if (details.status === "complete" || (details.status === undefined && content.startsWith("Goal · complete ·"))) {
+    return details.goalId;
+  }
 }
 
 /**
@@ -93,6 +107,8 @@ export function isMessageGroupAnchor(message: TurnAnchorMessage): boolean {
   return message.role === "user"
     || (message.role === "custom" && !isHiddenCustomMessage(message) && (
       message.customType === "compaction"
+      // Keep a delivery out of the process details of a later extension run.
+      || goalDeliveryId(message) !== undefined
       || message.customType === "pi-web:subagent-notification"
       || message.customType === "pi-web:wakeup-notification"
       || message.customType === "subagent-notification"
