@@ -83,7 +83,7 @@ function result(
 
 /**
  * The environment of an update check's `npm view` / `git` child: the host's
- * without `PORT`, `NODE_ENV`, `NEXT_*` and `PI_WEB_PASSWORD` (ADR 0001). npm
+ * without `PORT`, `NODE_ENV`, `NEXT_*` or private Web variables (ADR 0001). npm
  * runs in the project folder and reads its `.npmrc`, which expands `${VAR}`
  * from this environment into the registry it names, auth tokens included.
  */

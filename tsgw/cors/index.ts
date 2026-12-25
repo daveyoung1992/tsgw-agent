@@ -88,7 +88,7 @@ export function withCors(
   if (origin) {
     response.headers.set("Access-Control-Allow-Origin", origin);
     response.headers.set("Access-Control-Allow-Credentials", "true");
-    response.headers.set("Access-Control-Expose-Headers", "WWW-Authenticate, Retry-After");
+    response.headers.set("Access-Control-Expose-Headers", "X-Pi-Auth-Required, Retry-After");
   }
   return response;
 }

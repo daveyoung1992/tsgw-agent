@@ -68,10 +68,10 @@ try {
 
   const derivedHost = await requestWithHost("/api/web-auth", "dashboard.example");
   assert.equal(derivedHost.status, 200, "startup Host merge reaches both proxy and the route's secondary guard");
-  assert.equal(JSON.parse(derivedHost.body).authenticated, true);
+  assert.equal(JSON.parse(derivedHost.body).authenticated, false, "Basic headers cannot sign in");
   results.push("startup-host-merge-and-secondary-route-guard");
 
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
   const context = await browser.newContext();
   const page = await context.newPage();
   const network = [];
@@ -86,24 +86,16 @@ try {
   });
   const read = (headers, cache = "force-cache") => page.evaluate(async ({ base, headers, cache }) => {
     try {
-      const response = await fetch(`${base}/api/home`, { headers, credentials: "omit", cache });
+      const response = await fetch(`${base}/api/home`, { headers, credentials: "include", cache });
       return { status: response.status, body: await response.text(), challenge: response.headers.get("www-authenticate") };
     } catch (error) { return { error: error.name }; }
   }, { base, headers, cache });
 
   await page.goto(`http://127.0.0.1:${frontendPort}`);
-  const authenticated = await read({ Authorization: authorization });
-  assert.equal(authenticated.status, 200, JSON.stringify(authenticated));
-  assert.ok(network.some(item => item.method === "OPTIONS" && item.status === 204), "real browser preflight succeeds");
-  results.push("browser-basic-auth-preflight-and-scheme-port-independence");
-
-  assert.equal((await read({ Authorization: authorization })).status, 200);
-  assert.ok(network.some(item => item.cached && item.status === 200), "the authenticated response is actually cached before testing origin isolation");
-  results.push("authenticated-response-really-enters-browser-cache");
-
   const missingPassword = await read({}, "no-store");
   assert.equal(missingPassword.status, 401, JSON.stringify(missingPassword));
-  assert.match(missingPassword.challenge, /Basic/);
+  assert.equal(missingPassword.challenge, null);
+  assert.equal((await read({ Authorization: authorization }, "no-store")).status, 401);
   results.push("browser-actual-request-still-requires-password");
 
   const cookieAuthenticated = await page.evaluate(async ({ base, password }) => {
@@ -116,6 +108,15 @@ try {
   }, { base, password });
   assert.deepEqual(cookieAuthenticated, { login: 200, authenticated: 200 });
   results.push("browser-json-login-and-same-host-cross-port-cookie-auth");
+  const authenticated = await read({ Authorization: authorization });
+  assert.equal(authenticated.status, 200, JSON.stringify(authenticated));
+  assert.ok(network.some(item => item.method === "OPTIONS" && item.status === 204), "real browser preflight succeeds");
+  results.push("browser-cookie-auth-preflight-and-scheme-port-independence");
+
+  assert.equal((await read({ Authorization: authorization })).status, 200);
+  assert.ok(network.some(item => item.cached && item.status === 200), "the authenticated response is actually cached before testing origin isolation");
+  results.push("authenticated-response-really-enters-browser-cache");
+
   await context.clearCookies();
 
   const headers = await fetch(`${base}/api/home`, {

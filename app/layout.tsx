@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { AuthRecovery } from "@/tsgw/login2";
 import { piMetadataIcons } from "@/tsgw/branding";
 import { Noto_Sans_Mono } from "next/font/google";
 import { PwaRegistration } from "@/components/PwaRegistration";
@@ -61,6 +62,7 @@ export default function RootLayout({
         />
       </head>
       <body translate="no" className="notranslate" suppressHydrationWarning>
+        <AuthRecovery />
         {children}
         <PwaRegistration />
       </body>

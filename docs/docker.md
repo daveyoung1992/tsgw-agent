@@ -88,7 +88,8 @@ The Compose file explicitly sets the following:
 | `PI_WEB_HOSTNAME` | `0.0.0.0` | Required for access through the container network; Pi Web's normal non-container default is loopback-only. |
 | `PI_WEB_NO_OPEN` | `1` | Prevents attempts to open a browser in the container. |
 | `PI_CODING_AGENT_DIR` | `/home/node/.pi/agent` | Explicitly points Pi and Pi Web at the persistent agent mount; normally this defaults to `$HOME/.pi/agent`. |
-| `PI_WEB_PASSWORD` | Required by the Compose interpolation | Enables browser password login. Use a strong secret. |
+| `PI_WEB_AUTH_MODE` | password | Use password, oidc or both. See [OIDC configuration](../tsgw/oidc/README.md). |
+| `PI_WEB_PASSWORD` | Required for password and both | Keep the saved password across mode changes. In `oidc` mode local login is disabled. Change only `PI_WEB_AUTH_MODE` and recreate the container. |
 | `PI_WEB_ALLOWED_HOSTS` | Optional, empty by default | Comma-separated, exact proxy/custom hostnames. Set this when a reverse proxy forwards a hostname not otherwise accepted by Pi Web. |
 | `TSGW_ALLOWED_ORIGINS` | Optional, empty by default; fork only | Trusted cross-origin hostnames, any scheme/port; see [CORS](../tsgw/cors/README.md). |
 | `PI_WEB_FRAME_ANCESTORS` | Optional, empty by default | Comma-separated CSP sources of other origins allowed to embed Pi Web in an iframe, for example `https://portal.example`. Unset, only Pi Web's own origin may frame it. |

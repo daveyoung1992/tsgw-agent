@@ -61,18 +61,16 @@ test("trusted preflight needs no password but the following request still requir
   const actual = proxy(request());
   assert.equal(actual.status, 401);
   assertCors(actual);
-  assert.match(actual.headers.get("www-authenticate"), /Basic/);
+  assert.equal(actual.headers.has("www-authenticate"), false);
 });
 
-test("Basic authentication succeeds without relaxing the existing password check", () => {
-  const denied = proxy(request("/api/home", { headers: { Authorization: basic("wrong") } }));
-  assert.equal(denied.status, 401);
-  assertCors(denied);
-  recordAuthSuccess();
-  const allowed = proxy(request("/api/home", { headers: { Authorization: basic(password) } }));
-  assert.equal(allowed.status, 200);
-  assert.equal(allowed.headers.get("x-middleware-next"), "1");
-  assertCors(allowed);
+test("cross-origin Basic credentials cannot authenticate", () => {
+  for (const value of [password, "wrong"]) {
+    const denied = proxy(request("/api/home", { headers: { Authorization: basic(value) } }));
+    assert.equal(denied.status, 401);
+    assert.equal(denied.headers.has("www-authenticate"), false);
+    assertCors(denied);
+  }
 });
 
 test("signed sessions still work and keep CORS credential support", () => {
@@ -84,7 +82,7 @@ test("signed sessions still work and keep CORS credential support", () => {
 
 test("unlisted origins receive neither access nor permissive response headers", () => {
   for (const other of ["https://attacker.example", "https://sub.panel.example", "null"]) {
-    const response = proxy(request("/api/home", { headers: { Origin: other, Authorization: basic(password) } }));
+    const response = proxy(request("/api/home", { headers: { Origin: other, Cookie: `pi_web_session=${createWebSessionToken(password)}` } }));
     assert.equal(response.status, 403);
     assert.equal(response.headers.get("access-control-allow-origin"), null);
     assert.match(response.headers.get("vary"), /Origin/i);
@@ -95,23 +93,26 @@ test("a trusted source cannot bypass the target Host check, including during pre
   for (const method of ["GET", "OPTIONS"]) {
     const response = proxy(request("/api/home", {
       method,
-      headers: { Host: "unconfigured.example", Authorization: basic(password), "Access-Control-Request-Method": "GET" },
+      headers: { Host: "unconfigured.example", Cookie: `pi_web_session=${createWebSessionToken(password)}`, "Access-Control-Request-Method": "GET" },
     }));
     assert.equal(response.status, 403);
   }
 });
 
-test("authentication throttling is visible through CORS and unaffected by preflight", () => {
-  proxy(request("/api/home", { headers: { Authorization: basic("wrong") } }));
-  const blocked = proxy(request("/api/home", { headers: { Authorization: basic(password) } }));
+test("form throttling survives a CORS preflight", async () => {
+  const attempt = value => login(request("/api/web-auth", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: value }),
+  }));
+  assert.equal((await attempt("wrong")).status, 401);
+  const preflight = proxy(request("/api/web-auth", {
+    method: "OPTIONS", headers: { "Access-Control-Request-Method": "POST" },
+  }));
+  assert.equal(preflight.status, 204);
+  assertCors(preflight);
+  const blocked = await attempt(password);
   assert.equal(blocked.status, 429);
-  assertCors(blocked);
   assert.ok(blocked.headers.has("retry-after"));
-  assert.match(blocked.headers.get("access-control-expose-headers"), /Retry-After/);
-  assert.equal(proxy(request("/api/home", {
-    method: "OPTIONS", headers: { "Access-Control-Request-Method": "GET" },
-  })).status, 204);
-  assert.equal(proxy(request("/api/home", { headers: { Authorization: basic(password) } })).status, 429);
+  assert.match(proxy(request("/api/web-auth")).headers.get("access-control-expose-headers"), /Retry-After/);
 });
 
 test("ordinary OPTIONS requests do not gain the preflight authentication exemption", () => {
@@ -120,12 +121,12 @@ test("ordinary OPTIONS requests do not gain the preflight authentication exempti
 
 test("unset configuration preserves the original same-origin policy and response headers", () => {
   delete process.env.TSGW_ALLOWED_ORIGINS;
-  const denied = proxy(request("/api/home", { headers: { Authorization: basic(password) } }));
+  const denied = proxy(request("/api/home", { headers: { Cookie: `pi_web_session=${createWebSessionToken(password)}` } }));
   assert.equal(denied.status, 403);
   assert.equal(denied.headers.get("access-control-allow-origin"), null);
   assert.equal(denied.headers.get("vary"), null);
   const sameOrigin = proxy(request("/api/home", {
-    headers: { Origin: "http://localhost", "Sec-Fetch-Site": "same-origin", Authorization: basic(password) },
+    headers: { Origin: "http://localhost", "Sec-Fetch-Site": "same-origin", Cookie: `pi_web_session=${createWebSessionToken(password)}` },
   }));
   assert.equal(sameOrigin.status, 200);
   assert.equal(sameOrigin.headers.get("access-control-allow-origin"), null);

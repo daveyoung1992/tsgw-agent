@@ -10,14 +10,14 @@ const piVoiceFiles: Partial<Record<PiAccessPhase, string>> = {
   verified: "verified", welcome: "welcome", handoff: "welcome",
 };
 
-export function PiAccessAudio({ piPhase, piAuthenticated = false, piEnableLabel, piMuteLabel, piAudioRef }: {
-  piPhase: PiAccessPhase; piAuthenticated?: boolean; piEnableLabel: string; piMuteLabel: string;
+export function PiAccessAudio({ piPhase, piPromptPassword, piEnableLabel, piMuteLabel, piAudioRef }: {
+  piPhase: PiAccessPhase; piPromptPassword: boolean; piEnableLabel: string; piMuteLabel: string;
   piAudioRef: RefObject<HTMLAudioElement | null>;
 }) {
   const piEnabledRef = useRef(true);
   const piResumeRef = useRef<(() => void) | null>(null);
   const [piEnabled, setPiEnabled] = useState(true);
-  const piVoice = piAuthenticated && piPhase === "password" ? undefined : piVoiceFiles[piPhase];
+  const piVoice = !piPromptPassword && piPhase === "password" ? undefined : piVoiceFiles[piPhase];
   const piSource = piVoice ? piAccessVoiceSource(piVoice) : undefined;
   const piWaitingForStart = piPhase === "ready";
 

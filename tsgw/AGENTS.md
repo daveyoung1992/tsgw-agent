@@ -17,6 +17,9 @@
 | 模块 | 公共 API / 专用入口 | 正式文档 |
 | --- | --- | --- |
 | [cat-monitoring](cat-monitoring/AGENTS.md) | `index.ts`：跨环境本地错误日志；error boundary 独立 | 模块规则 |
+| [oidc](oidc/AGENTS.md) | Web authentication and OIDC | [Configuration](oidc/README.md) |
+| [health](health/AGENTS.md) | Private Unix socket | [Checks](health/AGENTS.md) |
+| [secret-env](secret-env/AGENTS.md) | Child process credential isolation | Module rules |
 | [login2](login2/AGENTS.md) | `index.ts`：页面默认导出；`server.ts`：来源 IP helper | [行为与素材](login2/README.md) |
 | [release](release/AGENTS.md) | `index.js` / `index.d.ts`：包身份及更新通道；`.mjs`：显式构建命令 | [发布说明](release/README.md) |
 | [branding](branding/AGENTS.md) | `index.ts`：图标 URL、metadata 与 manifest 图标 | 模块规则 |

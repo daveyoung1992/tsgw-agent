@@ -9,8 +9,9 @@ import { setTimeout as piDelay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { runPiAccessAudioChecks } from "./login2-audio.mjs";
+import { runOidcChecks, runRecoveryChecks } from "./login2-oidc.mjs";
 import { runPiOpeningChecks } from "./login2-opening.mjs";
-import { startPiAccess } from "./login2-start.mjs";
+import { assertPasswordAuth, startPiAccess } from "./login2-start.mjs";
 import { runPiVoiceTimingChecks } from "./login2-voice-timing.mjs";
 import { checkPiIdentityCard, checkPiPasswordControls, checkPiReferenceRead, checkPiReferenceScan, runPiTranslatedLayoutChecks } from "./login2-layout.mjs";
 
@@ -28,7 +29,7 @@ mkdirSync(piArtifacts, { recursive: true });
 const piLog = createWriteStream(join(piArtifacts, "server.log"));
 const piServer = spawn(process.execPath, [join(piRoot, "node_modules/next/dist/bin/next"), "dev", "-H", "127.0.0.1", "-p", "30141"], {
   cwd: piRoot,
-  env: { ...process.env, PI_CODING_AGENT_DIR: piAgentDir, PI_WEB_PASSWORD: piPassword, NEXT_TELEMETRY_DISABLED: "1" },
+  env: { ...process.env, PI_CODING_AGENT_DIR: piAgentDir, PI_WEB_PASSWORD: piPassword, PI_WEB_AUTH_MODE: "password", PI_WEB_OIDC_DISPLAY_NAME: "OIDC", NEXT_TELEMETRY_DISABLED: "1" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 piServer.stdout.pipe(piLog, { end: false });
@@ -73,14 +74,14 @@ try {
   }
   const piIpStatus = await fetch(`${piBase}/api/web-auth`);
   assert.equal(piIpStatus.headers.get("X-Pi-Source-IP"), "127.0.0.1", "No forwarded header must use the real connection address");
-  assert.deepEqual(await piIpStatus.json(), { enabled: true, authenticated: false });
+  assertPasswordAuth(await piIpStatus.json(), false);
   for (const piHeaders of [
     { "X-Real-IP": "203.0.113.42", "X-Forwarded-For": "203.0.113.43, 10.0.0.1" },
     { "X-Forwarded-For": "203.0.113.42, 10.0.0.1" },
   ]) {
     const piForwardedStatus = await fetch(`${piBase}/api/web-auth`, { headers: piHeaders });
     assert.equal(piForwardedStatus.headers.get("X-Pi-Source-IP"), "203.0.113.42");
-    assert.deepEqual(await piForwardedStatus.json(), { enabled: true, authenticated: false });
+    assertPasswordAuth(await piForwardedStatus.json(), false);
   }
   piRecord("Display-only IP: HTTP headers first, real socket fallback, authentication response unchanged");
   assert.equal((await fetch(`${piBase}/api/sessions`)).status, 401);
@@ -88,7 +89,11 @@ try {
   assert.equal(new URL(piRootResponse.headers.get("location"), piBase).pathname, "/login2");
   piRecord("Default unauthenticated redirect uses login2; API protection unchanged");
 
-  piBrowser = await chromium.launch({ headless: true });
+  piBrowser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
+  await runRecoveryChecks(piBrowser, piBase);
+  piRecord("Root layout recovers from protected fetch, XHR and SSE failures with query and fragment");
+  await runOidcChecks(piBrowser, piBase);
+  piRecord("OIDC and dual login, provider errors, expired sessions and safe next on both login pages");
   await runPiOpeningChecks(piBrowser, piBase);
   await runPiAccessAudioChecks(piBrowser, piBase);
   const { piContext, piNewPage } = await piOpen({ viewport: { width: 1440, height: 1000 } });
@@ -155,7 +160,7 @@ try {
   assert.equal(piPosts, 1);
   const piCookie = (await piContext.cookies()).find((piItem) => piItem.name === "pi_web_session");
   assert.ok(piCookie?.httpOnly);
-  assert.deepEqual(await (await piContext.request.get(`${piBase}/api/web-auth`)).json(), { enabled: true, authenticated: true });
+  assertPasswordAuth(await (await piContext.request.get(`${piBase}/api/web-auth`)).json(), true);
   await piPage.locator('[data-pi-phase="read"]').waitFor();
   await checkPiReferenceRead(piPage);
   await piPage.screenshot({ path: join(piArtifacts, "reading-desktop.png") });
@@ -238,7 +243,7 @@ try {
   await piPage.locator("#pi-access-password").press("Enter");
   await piPage.waitForURL(`${piBase}/`);
   assert.equal(piPosts, 2, "A fresh password is posted only after the user reenters it");
-  assert.deepEqual(await (await piContext.request.get(`${piBase}/api/web-auth`)).json(), { enabled: true, authenticated: true });
+  assertPasswordAuth(await (await piContext.request.get(`${piBase}/api/web-auth`)).json(), true);
   await piPage.emulateMedia({ reducedMotion: "no-preference" });
   piRecord("Expired sessions clear the mask, request a fresh token and successfully log in again on the same page");
   assert.equal((await piContext.request.delete(`${piBase}/api/web-auth`)).status(), 200);
@@ -259,7 +264,8 @@ try {
   await checkPiPasswordControls(piMobile);
   piRecord("Connection metadata reserves its own space across narrow, medium-height and keyboard viewports");
   await piMobile.setViewportSize({ width: 390, height: 320 });
-  await piMobile.locator('form button[type="submit"]').scrollIntoViewIfNeeded();
+  // Center within the form only. Scrolling all ancestors moves the fixed header too.
+  await piMobile.locator('form button[type="submit"]').evaluate(button => button.scrollIntoView({ block: "center", container: "nearest", behavior: "instant" }));
   const piBox = await piMobile.locator('form button[type="submit"]').boundingBox();
   assert.ok(piBox && piBox.y >= 0 && piBox.y + piBox.height <= 320, JSON.stringify(piBox));
   const piSubmitVisible = await piMobile.locator('form button[type="submit"]').evaluate((piButton) => {

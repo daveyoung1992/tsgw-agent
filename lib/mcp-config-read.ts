@@ -39,7 +39,8 @@ import { isMcpOverrideEntry, MCP_OVERRIDE_KEYS, mcpOverrideRefusal } from "./mcp
 import { maskArgs, maskCommand, maskUrl } from "./mcp-secrets";
 import { mcpOAuthStoreKeys } from "./mcp-sign-out";
 import { readMcpHostInactive, withMcpStatuses } from "./mcp-status";
-import { findWebPasswordField, resolvedConfigValues, WEB_PASSWORD_VARIABLE } from "./mcp-transport";
+import { findPrivateWebEnvMention } from "../tsgw/secret-env/index";
+import { findWebPasswordField, resolvedConfigValues } from "./mcp-config-values";
 import { realPathOrResolved, samePath } from "./paths";
 import { hasParentDirectorySegment, isPathWithinRoots, resolveRealRoots } from "./path-security";
 import { loadPiSdkInternals, type PiSdkInternals } from "./pi-sdk-internals";
@@ -482,7 +483,7 @@ function describeServer(
   }
 
   // Without the SDK's parser, a leading `!` is all that marks a command, and any
-  // mention of the password counts, as it does for a command.
+  // mention of a private Web variable counts, as it does for a command.
   const isCommand = internals ? (text: string) => internals.isCommandConfigValue(text) : (text: string) => text.startsWith("!");
   const values = resolvedConfigValues(config);
   info.commandFields = values.filter((field) => isCommand(field.value)).map(fieldRef);
@@ -495,7 +496,7 @@ function describeServer(
     .filter((reference) => reference.variables.length > 0);
   const webPasswordField = internals
     ? findWebPasswordField(config, internals)
-    : values.find((field) => field.value.toUpperCase().includes(WEB_PASSWORD_VARIABLE));
+    : values.find((field) => findPrivateWebEnvMention(field.value));
   if (webPasswordField) info.webPasswordField = fieldRef(webPasswordField);
 
   const sendsProviderToken = "url" in config && Boolean(config.auth);

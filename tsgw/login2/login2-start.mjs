@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { setTimeout as piDelay } from "node:timers/promises";
 
+export function assertPasswordAuth(state, authenticated, message) {
+  assert.deepEqual(state, {
+    enabled: true, authenticated, passwordEnabled: true, oidcEnabled: false, oidcDisplayName: "OIDC",
+  }, message);
+}
+
 export async function assertPiAccessWaiting(piPage, piPhase = "ready") {
   assert.equal(await piPage.locator(`[data-pi-phase="${piPhase}"]`).count(), 1);
   assert.equal(await piPage.locator("#pi-access-password, [data-pi-existing-session]").count(), 0,

@@ -12,6 +12,7 @@ const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconf
 import { readPiAccessAuth, submitPiAccessPassword } from "./pi-access-auth.ts";
 import { getPiAccessCopy } from "./pi-access-copy.ts";
 
+const passwordAuth = { enabled: true, authenticated: false, passwordEnabled: true, oidcEnabled: false, oidcDisplayName: "OIDC" };
 const piSignal = () => new AbortController().signal;
 const piResponse = (piBody, piStatus = 200, piHeaders = {}) => new Response(JSON.stringify(piBody), {
   status: piStatus, headers: { "Content-Type": "application/json", ...piHeaders },
@@ -30,7 +31,7 @@ function mockPiFetch(piContext, ...piReplies) {
 }
 
 test("Pi login verifies the existing API and session cookie before continuing", async (piContext) => {
-  const piRequests = mockPiFetch(piContext, piResponse({ ok: true }), piResponse({ enabled: true, authenticated: true }));
+  const piRequests = mockPiFetch(piContext, piResponse({ ok: true }), piResponse({ ...passwordAuth, authenticated: true }));
   assert.deepEqual(await submitPiAccessPassword("fixture password", piSignal()), { ok: true });
   assert.deepEqual(piRequests.map((piItem) => piItem.url), ["/api/web-auth", "/api/web-auth"]);
   assert.equal(piRequests[0].options.method, "POST");
@@ -40,7 +41,7 @@ test("Pi login verifies the existing API and session cookie before continuing", 
 });
 
 test("Pi login never treats missing session cookies as authentication", async (piContext) => {
-  mockPiFetch(piContext, piResponse({ ok: true }), piResponse({ enabled: true, authenticated: false }));
+  mockPiFetch(piContext, piResponse({ ok: true }), piResponse(passwordAuth));
   assert.deepEqual(await submitPiAccessPassword("fixture", piSignal()), { ok: false, failure: { kind: "failed" } });
 });
 
@@ -60,24 +61,44 @@ test("Pi login rejects unexpected responses rather than advancing the animation"
 });
 
 test("Pi auth state supports an existing session and disabled passwords", async (piContext) => {
-  mockPiFetch(piContext, piResponse({ enabled: true, authenticated: true }), piResponse({ enabled: false, authenticated: true }), piResponse({ enabled: true, authenticated: false }));
-  assert.equal(await readPiAccessAuth(piSignal()), true);
-  assert.equal(await readPiAccessAuth(piSignal()), true);
-  assert.equal(await readPiAccessAuth(piSignal()), false);
+  mockPiFetch(piContext, piResponse({ ...passwordAuth, authenticated: true }),
+    piResponse({ ...passwordAuth, enabled: false, passwordEnabled: false }), piResponse(passwordAuth));
+  assert.equal((await readPiAccessAuth(piSignal())).authenticated, true);
+  assert.equal((await readPiAccessAuth(piSignal())).authenticated, true);
+  assert.equal((await readPiAccessAuth(piSignal())).authenticated, false);
+});
+
+test("Pi auth accepts OIDC and both, and never guesses a password fallback for unknown methods", async context => {
+  const both = { ...passwordAuth, oidcEnabled: true, oidcDisplayName: "Example ID" };
+  const oidc = { ...both, passwordEnabled: false };
+  mockPiFetch(context, piResponse(oidc), piResponse(both), piResponse({ ...oidc, oidcDisplayName: " " }),
+    piResponse({ ...oidc, oidcEnabled: false }), piResponse({ ...oidc, passwordEnabled: "false" }),
+    piResponse({ enabled: true, authenticated: false }));
+  assert.deepEqual(await readPiAccessAuth(piSignal()), oidc);
+  assert.deepEqual(await readPiAccessAuth(piSignal()), both);
+  assert.equal((await readPiAccessAuth(piSignal())).oidcDisplayName, "OIDC");
+  for (let i = 0; i < 3; i++) await assert.rejects(readPiAccessAuth(piSignal()), /Unexpected/);
+  for (const locale of ["en", "zh-CN", "zh-TW"]) {
+    for (const phase of ["permission", "password"]) {
+      const copy = getPiAccessCopy(locale, phase, false, oidc.oidcDisplayName, false);
+      assert.match(copy.oidcLabel, /Example ID/);
+      assert.doesNotMatch(copy.log + copy.sessionExpired, /password|token|密码|密碼|令牌|權杖/i);
+    }
+  }
 });
 
 test("Pi login reads display-only source IP without an extra request or changing auth", async (piContext) => {
-  const piRequests = mockPiFetch(piContext, piResponse({ enabled: true, authenticated: false }, 200, { "X-Pi-Source-IP": "203.0.113.42" }));
+  const piRequests = mockPiFetch(piContext, piResponse(passwordAuth, 200, { "X-Pi-Source-IP": "203.0.113.42" }));
   let piIp = "";
-  assert.equal(await readPiAccessAuth(piSignal(), (piValue) => { piIp = piValue; }), false);
+  assert.equal((await readPiAccessAuth(piSignal(), (piValue) => { piIp = piValue; })).authenticated, false);
   assert.equal(piIp, "203.0.113.42");
   assert.equal(piRequests.length, 1);
 });
 
 test("Pi login still works when display-only IP metadata is unavailable", async (piContext) => {
-  mockPiFetch(piContext, piResponse({ enabled: true, authenticated: false }));
+  mockPiFetch(piContext, piResponse(passwordAuth));
   let piIp = "previous value";
-  assert.equal(await readPiAccessAuth(piSignal(), (piValue) => { piIp = piValue; }), false);
+  assert.equal((await readPiAccessAuth(piSignal(), (piValue) => { piIp = piValue; })).authenticated, false);
   assert.equal(piIp, "");
 });
 

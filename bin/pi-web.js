@@ -108,7 +108,9 @@ function startServer({ port, hostname, openBrowser }) {
   }
 
   if (!loopbackHostnames.has(hostname)) {
-    if (passwordEnabled) {
+    if (process.env.PI_WEB_AUTH_MODE === "oidc") {
+      console.warn(`Use an HTTPS reverse proxy to protect OIDC sessions on ${hostname}.`);
+    } else if (passwordEnabled) {
       console.warn(
         `Warning: pi-web is listening on ${hostname} with password authentication over HTTP. Use HTTPS or a trusted VPN to protect the password in transit.`,
       );

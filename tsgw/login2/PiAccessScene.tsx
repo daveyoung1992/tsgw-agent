@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { version as piVersion } from "../../package.json";
+import piManifest from "../../package.json";
 import { PiAccessReticle } from "./PiAccessReticle";
 import styles from "./pi-access.module.css";
 
@@ -19,6 +19,7 @@ export interface PiAccessSceneProps {
   sourceIp: string;
   fallbackHref: string;
   fallbackLabel: string;
+  showOidc: boolean;
   audioControl?: ReactNode;
   openingControl?: ReactNode;
   children?: ReactNode;
@@ -73,7 +74,7 @@ function PiAccessHostname() {
 }
 
 export function PiAccessScene({
-  phase, title, subtitle, log, logSubtitle, sourceIp, fallbackHref, fallbackLabel, audioControl, openingControl, children,
+  phase, title, subtitle, log, logSubtitle, sourceIp, fallbackHref, fallbackLabel, showOidc, audioControl, openingControl, children,
 }: PiAccessSceneProps) {
   const piTextRef = useRef<HTMLDivElement>(null);
   const piReadoutRef = useRef<HTMLDivElement>(null);
@@ -96,7 +97,8 @@ export function PiAccessScene({
 
   return (
     <div className={styles.piScene} data-pi-light={piIsLight ? "1" : "0"}
-      data-pi-phase={phase} data-pi-reticle={piShowReticle ? "1" : "0"}
+      data-pi-phase={phase} data-pi-login-options={phase === "password" && showOidc || undefined}
+      data-pi-reticle={piShowReticle ? "1" : "0"}
       data-pi-welcome={piIsWelcome ? "1" : "0"} data-pi-logo={piShowLogo ? "1" : "0"}
       aria-busy={PI_ACCESS_BUSY_PHASES.has(phase) || undefined}>
       <div className={styles.piPlate} aria-hidden="true" />
@@ -115,7 +117,7 @@ export function PiAccessScene({
         <span className={styles.piBrandSystem}><b>AGENT</b> WEB</span>
       </header>
       <div className={styles.piMeta} aria-hidden="true">
-        <span>REV {piVersion} · WEB PROFILE</span><PiAccessClock />
+        <span>REV {piManifest.version} · WEB PROFILE</span><PiAccessClock />
       </div>
       <div className={styles.piSlats} aria-hidden="true">
         {Array.from({ length: 6 }, (_, piIndex) => (

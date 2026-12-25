@@ -9,7 +9,8 @@
 - `version.mjs`：`deriveRelease()`、`prepareVersion()`；默认以调用者工作目录为项目根，仅 CI 赋值版本字段。
 - `mirror.mjs`：独立验收官方 npm 与国内镜像，按需发一次同步请求，并回读标签、版本和完整性。运行仅依赖 Node 和仓库 manifest。
 - `pack.mjs`：`verifyPack()`、`readPackResult()`、`packRelease()`；校验生产构建和包内容，生成原有归档与摘要。
-- `smoke.mjs`：安装已打包产物，在独立临时 prefix 中验证 CLI、生产启动、登录、旧配置接口匿名 401 与认证后 404、浏览器无监控请求和原生终端；`terminal-output.mjs` 重组 SSE 输出。
+- `oidc-e2e.mjs` 在独立生产构建目录运行 `node tsgw/release/oidc-e2e.mjs`，使用临时 HTTPS 入口、跨站签名 IdP、Chromium 和私有 Unix socket。需 OpenSSL 3，可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定测试浏览器。不访问生产账号。
+- `smoke.mjs`：安装已打包产物，在独立临时 prefix 中验证 CLI、生产启动、登录、安装目录内的 OIDC 和 Unix socket、旧配置接口匿名 401 与认证后 404、浏览器无监控请求和使用相同登录 Cookie 的原生终端；`terminal-output.mjs` 重组 SSE 输出。
 - `smoke-environment.mjs`：仅测试子进程的环境允许列表、私有 HOME/agent/npm cache/双 npmrc，以及基于已验 tgz 精确 file 来源的临时 npm 12 生命周期放行；不继承宿主运行时、代理或凭据。
 - `smoke-lifecycle.mjs`：记录服务退出码/信号和主动关闭状态，收尾本次独立 CLI/Next 组，逐项复核 PID/PTY/端口并统一执行 smoke 成功判定。非预期晚期退出不能变成成功；leader 已退出也仍清理其组。
 - `build.test.mjs`：验证发布工作流、Next.js 配置和打包前 source map 清理。用临时文件执行清理步骤。
@@ -25,7 +26,7 @@
 | --- | --- |
 | `bin/pi-web-options.js`：`COMMAND_NAME` require | 从本模块原始 CJS 读取命令名，CLI 无需编译即可运行 |
 | `bin/pi-web-update.js`：包身份/通道 helper require | 更新检查和安装继续遵循当前包及当前通道；不改 npm 调用和更新决策 |
-| `app/api/app-update/route.ts`：helper import | Web 更新端点以本模块选择包及通道，使用上游刷新缓存、超时及响应契约；`PI_OFFLINE` 或 `PI_WEB_SKIP_VERSION_CHECK=1` 时跳过请求 |
+| `lib/app-update-status.ts` 的 `readAppUpdate()` 及 `app/api/app-update/route.ts` | Web 更新端点与[本机健康检查](../health/AGENTS.md)共用包及通道选择、刷新缓存和超时。`PI_OFFLINE` 或 `PI_WEB_SKIP_VERSION_CHECK=1` 时跳过请求 |
 | `lib/pi-web-options.test.mjs`：helper require | 测试跟随新路径，保留命令名断言 |
 | `.github/workflows/tsgw-npm.yml` 的发布测试、版本、构建、打包及冒烟步骤 | `Release helper tests` 显式运行 `tsgw/release/*.test.mjs`。两通道共用构建，打包前清理 `.next` 中的 source map |
 | `.github/workflows/tsgw-npm.yml`：`publish.outputs.published` 和 `mirror` job | 仅成功执行发布才启动镜像验收。独立 job 使用只读仓库权限，等待传播期间释放 npm 发布并发组 |
@@ -64,7 +65,7 @@
 ```sh
 node --test tsgw/release/*.test.mjs
 node --test lib/pi-web-cli-commands.test.mjs lib/pi-web-options.test.mjs
-node_modules/.bin/eslint tsgw/release bin/pi-web-options.js bin/pi-web-update.js app/api/app-update/route.ts lib/pi-web-cli-commands.test.mjs lib/pi-web-options.test.mjs
+node_modules/.bin/eslint tsgw/release bin/pi-web-options.js bin/pi-web-update.js app/api/app-update/route.ts lib/app-update-status.ts lib/pi-web-cli-commands.test.mjs lib/pi-web-options.test.mjs
 node_modules/.bin/tsc --noEmit
 node bin/pi-web.js --version
 node bin/pi-web.js --help

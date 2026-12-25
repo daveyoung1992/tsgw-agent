@@ -1,14 +1,10 @@
+import { findPrivateWebEnvMention, isPrivateWebEnvName } from "../tsgw/secret-env/index";
 import type { McpConfigFieldRef } from "./api-types";
 import { isRecord } from "./is-record";
 
-// Which values of an `mcp.json` entry pi resolves before it connects, and the
-// PI_WEB_PASSWORD rule over them. Client-safe, with no runtime imports: the
-// add pane (`components/mcp-add-helpers.ts`) previews and pre-blocks with the
-// same walk the server-side reader, the transport and the routes use
-// (re-exported by `lib/mcp-transport.ts`), so a change to which fields pi
-// resolves is made once.
-
-export const WEB_PASSWORD_VARIABLE = "PI_WEB_PASSWORD";
+// The browser preview and server routes share the SDK's resolved fields and
+// the rules for refusing references to private Web environment variables.
+export { WEB_PASSWORD_VARIABLE } from "../tsgw/secret-env/index";
 
 export interface McpResolvedConfigValue extends McpConfigFieldRef {
   value: string;
@@ -48,20 +44,21 @@ export function resolvedConfigValues(config: unknown): McpResolvedConfigValue[] 
   return values;
 }
 
-/**
- * The value of `config` that references `PI_WEB_PASSWORD`, or undefined.
- * Values resolve against this process's environment, which still holds the
- * password, so removing it from the server's environment is not enough. Names
- * compare case-insensitively, as Windows resolves them. A `!command` can read
- * the variable without a `$` reference, so any mention counts; the SDK still
- * runs it with this process's whole environment.
- */
-export function findWebPasswordField(config: unknown, parsers: McpConfigValueParsers): McpConfigFieldRef | undefined {
+/** Values resolve in the host. Match names case-insensitively, including bare mentions in commands. */
+export function findPrivateWebEnvReference(
+  config: unknown,
+  parsers: McpConfigValueParsers,
+): { field: McpConfigFieldRef; variable: string } | undefined {
   for (const { value, ...field } of resolvedConfigValues(config)) {
-    const references = parsers.isCommandConfigValue(value)
-      ? value.toUpperCase().includes(WEB_PASSWORD_VARIABLE)
-      : parsers.getConfigValueEnvVarNames(value).some((name) => name.toUpperCase() === WEB_PASSWORD_VARIABLE);
-    if (references) return field;
+    const variable = parsers.isCommandConfigValue(value)
+      ? findPrivateWebEnvMention(value)
+      : parsers.getConfigValueEnvVarNames(value).map((name) => name.toUpperCase()).find(isPrivateWebEnvName);
+    if (variable) return { field, variable };
   }
   return undefined;
+}
+
+/** Existing MCP callers use this field with the `web-password` refusal code. */
+export function findWebPasswordField(config: unknown, parsers: McpConfigValueParsers): McpConfigFieldRef | undefined {
+  return findPrivateWebEnvReference(config, parsers)?.field;
 }

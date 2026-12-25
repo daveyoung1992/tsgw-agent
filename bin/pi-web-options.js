@@ -64,7 +64,9 @@ Environment:
   PI_WEB_HOSTNAME            Default hostname when --hostname is omitted
   PI_WEB_NO_OPEN             Set to 1/true/yes/on to disable browser open
   PI_WEB_APP_NAME            PWA manifest name (trimmed; default Pi Web)
-  PI_WEB_PASSWORD            Enable browser password login and API Basic Auth
+  PI_WEB_PASSWORD            Enable local password login
+  PI_WEB_AUTH_MODE           password, oidc or both (API sessions use cookies)
+  PI_WEB_HEALTH_SOCKET       Optional private Unix socket for read-only checks
   PI_WEB_ALLOWED_HOSTS       Extra exact proxy/custom hostnames, comma-separated
   TSGW_ALLOWED_ORIGINS       Trusted CORS hostnames/origins, comma-separated (any scheme/port)
   PI_WEB_FRAME_ANCESTORS     Other origins allowed to embed Pi Web in an iframe, comma-separated

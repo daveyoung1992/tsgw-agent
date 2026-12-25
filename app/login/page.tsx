@@ -1,10 +1,12 @@
 "use client";
 
 import Image from "next/image";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { EyeIcon, EyeOffIcon } from "@/components/PasswordIcons";
 import { I18nProvider, useI18n } from "@/hooks/useI18n";
-import { safeLoginDestination } from "@/lib/login-destination";
+import {
+  getPiAccessCopy, oidcLoginHref, readPiAccessAuth, safeLoginDestination, submitPiAccessPassword, type PiAccessAuth,
+} from "@/tsgw/login2";
 
 function safeDestination(): string {
   const destination = new URLSearchParams(window.location.search).get("next");
@@ -12,37 +14,54 @@ function safeDestination(): string {
 }
 
 function LoginForm() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const [auth, setAuth] = useState<PiAccessAuth | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const copy = getPiAccessCopy(locale, "password", false, auth?.oidcDisplayName, auth?.passwordEnabled);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const failureMessage = async (response: Response): Promise<string> => {
-    if (response.status === 401) return t("auth.invalidPassword");
-    if (response.status !== 429) return t("auth.loginFailed");
-    const seconds = Number(response.headers.get("retry-after"));
-    return t("auth.tooManyAttempts", { seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : 1 });
-  };
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    let active = true;
+    void readPiAccessAuth(controller.signal).then((state) => {
+      if (!active) return;
+      if (state.authenticated) window.location.replace(safeDestination());
+      else setAuth(state);
+    }).catch(() => {
+      if (active) setUnavailable(true);
+    }).finally(() => clearTimeout(timeout));
+    return () => {
+      active = false;
+      controller.abort();
+      clearTimeout(timeout);
+    };
+  }, []);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!auth?.passwordEnabled || !password || busy) return;
     setBusy(true);
     setError("");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
     try {
-      const response = await fetch("/api/web-auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
-      });
-      if (!response.ok) {
-        setError(await failureMessage(response));
+      const result = await submitPiAccessPassword(password, controller.signal);
+      if (!result.ok) {
+        const { failure } = result;
+        setError(failure.kind === "invalid" ? t("auth.invalidPassword")
+          : failure.kind === "throttled" ? t("auth.tooManyAttempts", { seconds: failure.seconds })
+          : t("auth.loginFailed"));
         return;
       }
       window.location.replace(safeDestination());
     } catch {
       setError(t("auth.loginFailed"));
     } finally {
+      clearTimeout(timeout);
       setBusy(false);
     }
   };
@@ -60,7 +79,7 @@ function LoginForm() {
           </div>
         </header>
         <form className="web-login-form" onSubmit={submit}>
-          <div className="web-login-composer">
+          {auth?.passwordEnabled && <div className="web-login-composer">
             <label className="web-login-label" htmlFor="web-login-password">{t("auth.password")}</label>
             <input
               id="web-login-password"
@@ -94,8 +113,12 @@ function LoginForm() {
               </svg>
               {busy ? t("auth.loggingIn") : t("auth.logIn")}
             </button>
-          </div>
-          <p className="web-login-error" role="alert" aria-live="polite">{error}</p>
+          </div>}
+          {auth?.oidcEnabled && <button type="button" data-pi-oidc disabled={busy}
+            style={{ marginTop: 12, width: "100%", justifyContent: "center", overflowWrap: "anywhere" }}
+            onClick={() => window.location.assign(oidcLoginHref(safeDestination()))}>{copy.oidcLabel}</button>}
+          {unavailable && <button type="button" onClick={() => window.location.reload()}>{copy.retry}</button>}
+          <p className="web-login-error" role="alert" aria-live="polite">{unavailable ? t("auth.loginFailed") : error}</p>
         </form>
       </div>
     </main>

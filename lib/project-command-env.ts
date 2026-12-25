@@ -9,6 +9,7 @@ import {
   type LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
+import { isPrivateWebEnvName } from "../tsgw/secret-env/index";
 
 const HOST_EXTENSION_NAME = "pi-web-project-command-environment";
 const HOST_EXTENSION_PATH = `<inline:${HOST_EXTENSION_NAME}>`;
@@ -40,9 +41,7 @@ function isHostRuntimeVariable(name: string, platform: NodeJS.Platform): boolean
   return comparableName === "PORT"
     || comparableName === "NODE_ENV"
     || comparableName.startsWith("NEXT_")
-    // The browser login password guards this server; commands run on behalf of
-    // a project (and the model reading their output) have no use for it.
-    || comparableName === "PI_WEB_PASSWORD";
+    || isPrivateWebEnvName(comparableName);
 }
 
 export function sanitizeProjectCommandEnvironment(

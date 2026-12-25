@@ -73,7 +73,9 @@ For port and hostname, command-line options override the corresponding environme
 | `TSGW_ALLOWED_ORIGINS` (fork only) | Trusted cross-origin hostnames; any scheme/port, automatically merged into the Host allow-list. See [CORS](./tsgw/cors/README.md). | Unset |
 | `PI_WEB_FRAME_ANCESTORS` | Other origins allowed to embed Pi Web in an iframe, comma-separated CSP sources such as `https://portal.example` or `http://localhost:*` | Same origin only |
 | `PI_WEB_WORKTREE_BASE_SUFFIX` | Suffix of the folder new worktrees are created in | `-worktrees` |
-| `PI_WEB_PASSWORD` | Enable browser password login; API clients may use Basic Auth with username `pi` | Authentication disabled |
+| `PI_WEB_PASSWORD` | Enable local password login | Unset |
+| `PI_WEB_AUTH_MODE` | [Authentication](./tsgw/oidc/README.md) with `password`, `oidc` or `both`. API clients use a session cookie. | Password when configured, otherwise open |
+| `PI_WEB_HEALTH_SOCKET` | Absolute path for read-only local checks in a private `0700` directory. Set `PI_WEB_HEALTH_CWD` to one canonical project directory for component and capability checks. | Disabled |
 | `PI_WEB_IDLE_TIMEOUT_MS` | Session idle timeout in milliseconds, up to `2147483647`; `0` disables idle shutdown; invalid or out-of-range values use the default | `600000` (10 min) |
 | `PI_WEB_SHUTDOWN_DEADLINE_MS` | How long extensions get to handle `session_shutdown` before a closing session is disposed anyway, in milliseconds up to `2147483647`; `0`, invalid or out-of-range values use the default | `5000` (5 s) |
 | `PI_CODEMODE_MAX_WORKERS` | pi's limit on codemode scripts running at once, shared by every session and subagent in the server; pi's own default is `2`, and pi-web sets `8` when the variable is unset or empty. Each script may use up to 256 MB | `8` |

@@ -32,11 +32,11 @@ TSGW_ALLOWED_ORIGINS=https://dashboard.example.com:8443
 ## 浏览器调用与鉴权
 
 - 作用范围为 `/api`、`/api/*`。目标服务的 Host 校验、原有路由权限和 JSON 校验仍然有效。
-- 只允许已匹配来源的 OPTIONS 预检在验证目标 Host 后免认证返回；实际请求仍需原有 Cookie 或 Basic Auth。
-- 跨站 Cookie 仍受原有 SameSite/Secure 属性及浏览器策略限制。静态面板可使用 `fetch()` 手工发送 `Authorization: Basic …`，并使用 `credentials: "omit"`。用户名仍为 `pi`，密码为目标实例原有 `PI_WEB_PASSWORD`；不要把密码写入静态页面产物。
+- 只允许已匹配来源的 OPTIONS 预检在验证目标 Host 后免认证返回；实际请求仍需有效的会话 Cookie（启用认证时）。
+- 跨站 Cookie 受 SameSite/Secure 属性及浏览器策略限制。可信同站面板使用 `credentials: "include"`，跨站部署建议使用同源入口。
 - 响应回显请求的实际完整 Origin，支持凭据模式，并设置 `Vary: Origin`；不会返回 `Access-Control-Allow-Origin: *`。启用本功能时，非白名单 API 响应也保留 `Vary: Origin`，但没有允许来源响应头。
 - 预检支持 GET、HEAD、POST、PUT、PATCH、DELETE、OPTIONS，以及 Content-Type、Authorization 请求头；实际方法能否执行仍由路由决定。
-- 401、429 等响应也携带匹配来源的 CORS 头；浏览器可读取 `WWW-Authenticate`、`Retry-After`，不会用跨域错误掩盖原有鉴权或限流状态。
+- 401、429 等响应也携带匹配来源的 CORS 头；浏览器可读取 `X-Pi-Auth-Required`、`Retry-After`，不会用跨域错误掩盖原有鉴权或限流状态。
 
 ## 验证
 

@@ -17,7 +17,8 @@ export function verifyPack(manifest, files) {
   for (const path of [
     "package.json", "LICENSE", "README.md", "next.config.ts",
     "bin/pi-web.js", "tsgw/release/index.js", "bin/prepare-terminal.js", ".next/BUILD_ID",
-    ".next/server/app/login2/page.js", "tsgw/login2/README.md", "tsgw/release/README.md",
+    ".next/server/app/api/web-auth/oidc/route.js", ".next/server/app/api/web-auth/oidc/callback/route.js",
+    "tsgw/oidc/README.md", ".next/server/app/login2/page.js", "tsgw/login2/README.md", "tsgw/release/README.md",
     "public/login2/assets/emblem.webp", "public/login2/assets/pi-reference-license.txt",
     ...["permission", "password", "read", "verified", "welcome"].map((name) => `public/login2/assets/pi-${name}.mp3`),
   ]) assert.ok(paths.has(path), `Missing published file: ${path}`);

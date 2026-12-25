@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
 import { createTerminalOutput } from "./terminal-output.mjs";
@@ -69,6 +70,13 @@ try {
   assert.match(execFileSync(cli, ["--help"], { env, encoding: "utf8" }), /Usage: tsgw-agent/);
   console.log("✓ Clean prefix install, CLI version and command name");
 
+  // Run against the installed tree so missing server chunks and accidental
+  // dependencies on build-only packages fail before publication.
+  if (process.platform !== "win32") {
+    execFileSync(process.execPath, [fileURLToPath(new URL("./oidc-e2e.mjs", import.meta.url))], {
+      cwd: installed, env, stdio: "inherit", timeout: 120000,
+    });
+  }
   const probe = createServer();
   probe.listen(0, "127.0.0.1");
   await once(probe, "listening");
@@ -90,7 +98,11 @@ try {
     assert.ok(Date.now() < deadline, "Installed server readiness timed out");
     await delay(200);
   }
-  assert.equal((await fetch(`${base}/api/sessions`)).status, 401);
+  for (const headers of [{}, { Authorization: "Basic " + secrets[1] }]) {
+    const denied = await fetch(`${base}/api/sessions`, { headers });
+    assert.equal(denied.status, 401);
+    assert.equal(denied.headers.has("www-authenticate"), false);
+  }
   // Unknown API paths must not bypass authentication or reveal the host name.
   const retired = `${base}/api/cat-config`;
   assert.equal((await fetch(retired, { redirect: "manual" })).status, 401);
@@ -130,7 +142,7 @@ try {
   const cookies = await context.cookies();
   secrets.push(...cookies.map((cookie) => cookie.value));
   assert.ok(cookies.some((cookie) => cookie.name === "pi_web_session" && cookie.httpOnly));
-  assert.deepEqual(await (await context.request.get(`${base}/api/web-auth`)).json(), { enabled: true, authenticated: true });
+  assert.partialDeepStrictEqual(await (await context.request.get(`${base}/api/web-auth`)).json(), { enabled: true, authenticated: true });
   assert.equal((await context.request.get(retired, { maxRedirects: 0 })).status(), 404);
   const update = await (await context.request.get(`${base}/api/app-update`)).json();
   assert.equal(update.currentVersion, metadata.version, "Web build must embed this artifact's version");
@@ -147,7 +159,7 @@ try {
   let terminalPid;
   try {
     const response = await fetch(`${base}/api/terminal/${id}/events`, {
-      headers: { Authorization: `Basic ${Buffer.from(`pi:${password}`).toString("base64")}` },
+      headers: { Cookie: `pi_web_session=${cookies.find(cookie => cookie.name === "pi_web_session").value}` },
       signal: controller.signal,
     });
     assert.equal(response.status, 200);

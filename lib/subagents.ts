@@ -475,10 +475,11 @@ function builtInProfiles(): SubagentProfile[] {
   }));
 }
 
-/** Every configured source, including profiles shadowed by a higher-precedence scope. */
-export function listSubagentProfileSources(cwd: string): SubagentProfile[] {
+/** Includes shadowed profiles. Machine checks can skip opening project-owned files. */
+export function listSubagentProfileSources(cwd: string, { includeProject = true } = {}): SubagentProfile[] {
   const profiles = builtInProfiles();
   for (const [dir, scope] of profileDirectories(cwd)) {
+    if (!includeProject && scope !== "global") continue;
     profiles.push(...readProfileDirectory(dir, scope, cwd));
   }
   return profiles.sort((a, b) => a.displayName.localeCompare(b.displayName));

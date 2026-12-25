@@ -17,6 +17,9 @@ const piLogSubtitles: Record<PiAccessPhase, string> = {
 
 const piCopies = {
   en: {
+    signIn: (name: string) => `Sign in with ${name}`,
+    chooseLogin: "Choose how to sign in.", oidcFailed: "Single sign-on failed. Please try again.",
+    loginExpired: "Your session expired. Please sign in again.", retry: "Retry",
     original: "Skip animation · Original login ↗", enter: "Enter Pi Web ↗",
     enableAudio: "Enable Chinese voice", muteAudio: "Mute voice",
     loading: "Loading audio…", start: "Click or press any key to start",
@@ -38,6 +41,9 @@ const piCopies = {
     },
   },
   "zh-CN": {
+    signIn: (name: string) => `使用 ${name} 登录`,
+    chooseLogin: "请选择登录方式。", oidcFailed: "单点登录失败，请重试。",
+    loginExpired: "登录会话已失效，请重新登录。", retry: "重试",
     original: "跳过动画 · 普通登录 ↗", enter: "直接进入 Pi Web ↗",
     enableAudio: "开启中文播报", muteAudio: "关闭播报",
     loading: "正在加载音频素材…", start: "点击或按任意键开始",
@@ -59,6 +65,9 @@ const piCopies = {
     },
   },
   "zh-TW": {
+    signIn: (name: string) => `使用 ${name} 登入`,
+    chooseLogin: "請選擇登入方式。", oidcFailed: "單一登入失敗，請重試。",
+    loginExpired: "登入工作階段已失效，請重新登入。", retry: "重試",
     original: "跳過動畫 · 一般登入 ↗", enter: "直接進入 Pi Web ↗",
     enableAudio: "開啟中文播報", muteAudio: "關閉播報",
     loading: "正在載入音訊素材…", start: "點擊或按任意鍵開始",
@@ -81,15 +90,19 @@ const piCopies = {
   },
 };
 
-export function getPiAccessCopy(piLocale: string, piPhase: PiAccessPhase, piAuthenticated = false) {
+export function getPiAccessCopy(piLocale: string, piPhase: PiAccessPhase, piAuthenticated = false, oidcName = "", passwordEnabled = true) {
   const piCopy = piCopies[piLocale as keyof typeof piCopies] || piCopies.en;
+  const oidcLabel = piCopy.signIn(oidcName);
   return {
     title: piCopy.titles[piPhase], subtitle: piSubtitles[piPhase],
     log: piAuthenticated && piPhase === "permission" ? piCopy.existingPermission
-      : piAuthenticated && piPhase === "password" ? piCopy.existingPassword : piCopy.logs[piPhase],
+      : piAuthenticated && piPhase === "password" ? piCopy.existingPassword
+      : oidcName && (piPhase === "permission" || piPhase === "password") ? (passwordEnabled ? piCopy.chooseLogin : oidcLabel)
+      : piCopy.logs[piPhase],
+    oidcLabel, oidcFailed: piCopy.oidcFailed, retry: piCopy.retry,
     logSubtitle: piLogSubtitles[piPhase], identityCard: piCopy.identityCard, identityToken: piCopy.identityToken,
     identityNumber: piCopy.identityNumber, accessLevel: piCopy.accessLevel, confirmIdentity: piCopy.confirmIdentity,
-    clickEnter: piCopy.clickEnter, sessionExpired: piCopy.sessionExpired, loading: piCopy.loading, start: piCopy.start,
+    clickEnter: piCopy.clickEnter, sessionExpired: oidcName ? piCopy.loginExpired : piCopy.sessionExpired, loading: piCopy.loading, start: piCopy.start,
     original: piCopy.original, enter: piCopy.enter, enableAudio: piCopy.enableAudio, muteAudio: piCopy.muteAudio,
   };
 }

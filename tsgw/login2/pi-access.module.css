@@ -20,6 +20,7 @@
 .piOpening p,.piOpening button { font-family: var(--pi-zh); font-size: 13px; letter-spacing: .12em; line-height: 1.8; }
 .piOpening button { min-height: 44px; padding: 12px 18px; border: 1px solid transparent;
   background: transparent; color: inherit; cursor: pointer; }
+.piOpening [role="alert"] { color: #ffac98; }
 .piOpening button:hover { color: rgba(255,255,255,.85); }
 .piOpening button:focus-visible { outline: 1px solid var(--pi-accent); outline-offset: 4px; }
 
@@ -122,18 +123,20 @@
   background: transparent; color: var(--pi-ink); font-family: var(--pi-mono); font-size: 16px; letter-spacing: .12em; outline: none; appearance: none; text-align: right; }
 .piCredentialArea input:focus { border-bottom-color: var(--pi-accent); }
 .piCredentialArea input:disabled { opacity: .55; }
-.piCredentialArea button[type="submit"] { position: relative; align-self: center; display: inline-flex; align-items: center; gap: 14px;
+.piCredentialArea button { position: relative; align-self: center; display: inline-flex; align-items: center; gap: 14px;
+  max-width: 100%; overflow-wrap: anywhere;
   padding: 13px 26px; overflow: hidden; border: 1.5px solid var(--pi-ink); background: transparent; color: var(--pi-ink);
   font-family: var(--pi-zh); font-size: 15px; letter-spacing: .14em; cursor: pointer; transition: color 220ms ease; }
-.piCredentialArea button[type="submit"]::before { content: ""; position: absolute; inset: 0; background: var(--pi-ink);
+.piCredentialArea button::before { content: ""; position: absolute; inset: 0; background: var(--pi-ink);
   transform: translateX(-101%); transition: transform 300ms cubic-bezier(.2,.9,.2,1); }
-.piCredentialArea button[type="submit"] > span { position: relative; z-index: 1; }
-.piCredentialArea button[type="submit"] > span + span { font-family: var(--pi-mono); font-size: 11px; letter-spacing: .24em; opacity: .62; }
-.piCredentialArea button[type="submit"]:not(:disabled):hover { color: #fff; }
-.piCredentialArea button[type="submit"]:not(:disabled):hover::before { transform: none; }
-.piCredentialArea button[type="submit"]:active { transform: translateY(1px); }
-.piCredentialArea button[type="submit"]:focus-visible { outline: 1px solid var(--pi-accent); outline-offset: 3px; }
-.piCredentialArea button[type="submit"]:disabled { opacity: .45; cursor: not-allowed; }
+.piCredentialArea button > span { position: relative; z-index: 1; }
+.piCredentialArea button > span + span { font-family: var(--pi-mono); font-size: 11px; letter-spacing: .24em; opacity: .62; }
+.piCredentialArea button:not(:disabled):hover { color: #fff; }
+.piCredentialArea button:not(:disabled):hover::before { transform: none; }
+.piCredentialArea button:active { transform: translateY(1px); }
+.piCredentialArea button:focus-visible { outline: 1px solid var(--pi-accent); outline-offset: 3px; }
+.piCredentialArea button:disabled { opacity: .45; cursor: not-allowed; }
+.piCredentialArea button + [data-pi-oidc] { padding: 9px 20px; border-color: var(--pi-hair); font-size: 14px; }
 .piCredentialArea [role="alert"] { min-height: 18px; font-family: var(--pi-zh); font-size: 11px; color: var(--pi-alert); text-align: center; line-height: 1.6; }
 .piCredentialArea [role="alert"]:empty::before { content: "\00a0"; }
 
@@ -313,7 +316,7 @@
 @media (max-height: 640px) {
   .piBrand { top: 20px; }.piBrandName { font-size: 24px; }.piBrandSub { font-size: 10px; }.piBrandSystem { font-size: 22px; }
   .piMeta,.piSlats { display: none; }.piCenter { top: 44%; }.piTitle { font-size: 28px; }
-  .piCredentialArea { top: 58%; }.piCredentialArea form { gap: 8px; }.piCredentialArea button[type="submit"] { padding: 9px 20px; }
+  .piCredentialArea { top: 58%; }.piCredentialArea form { gap: 8px; }.piCredentialArea button { padding: 9px 20px; }
   .piRule { margin-top: 16px; }.piPrologoMark { width: 86px; height: 86px; }.piPrologoTitle { font-size: 26px; }
   .piWelcomeMarkGroup { margin-top: 20px; }.piWelcomeSubtitle { margin-top: 16px; }.piLog { bottom: 28px; }
   .piVoiceBars { bottom: 50px; }.piStepCount,.piFoot { bottom: 25px; }
@@ -325,6 +328,16 @@
     bottom: calc(var(--pi-readout-height,40px) + var(--pi-readout-bottom) + 16px + env(safe-area-inset-bottom,0px)); pointer-events: auto; }
   .piScene[data-pi-phase="password"] .piCenter { top: var(--pi-password-center,47vh); }
   .piScene[data-pi-phase="password"] .piCredentialArea { position: relative; top: auto; left: auto; transform: none; margin: var(--pi-password-action,60vh) auto 0; }
+}
+/* Keep variable-height provider labels and inline errors in one scrollable column. */
+.piScene[data-pi-login-options] .piLog { display: none; }
+@media (min-height: 481px) {
+  .piScene[data-pi-login-options] .piScroll {
+    bottom: calc(var(--pi-readout-height,40px) + var(--pi-readout-bottom) + 16px + env(safe-area-inset-bottom,0px));
+    display: flex; flex-direction: column; padding-top: calc(116px + env(safe-area-inset-top,0px)); pointer-events: auto; }
+  .piScene[data-pi-login-options] .piCenter { position: relative; top: auto; transform: none; flex: none; margin: auto 0 26px; }
+  .piScene[data-pi-login-options] .piCredentialArea { position: relative; top: auto; left: auto; transform: none;
+    flex: none; margin: 0 auto auto; padding-bottom: 8px; }
 }
 @media (max-height: 480px) {
   .piScene[data-pi-phase="password"] :is(.piBrand,.piMeta,.piSlats,.piFoot,.piLog,.piStepCount,.piVoiceBars,.piHostReadout) { display: none; }

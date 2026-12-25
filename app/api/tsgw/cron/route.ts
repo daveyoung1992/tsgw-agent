@@ -1,5 +1,5 @@
 import { isApiRequestAllowed, hasJsonContentType } from "@/lib/request-security";
-import { isWebPasswordEnabled } from "@/lib/web-auth";
+import { webAuth } from "@/tsgw/oidc";
 import { cronCall } from "@/tsgw/cron/server";
 
 const publicOps = new Set(["create", "update", "pause", "resume", "remove", "preview", "runNow", "rebind", "resolveDelivery", "markSeen"]);
@@ -8,7 +8,8 @@ function reply(value: unknown, status = 200) {
   return Response.json(value, { status, headers: { "Cache-Control": "private, no-store" } });
 }
 async function dispatch(request: Request, write: boolean) {
-  if (!isWebPasswordEnabled() || !isApiRequestAllowed(request)) return reply({ error: "Login required" }, 403);
+  const auth = webAuth();
+  if ((!auth.password && !auth.oidc) || !isApiRequestAllowed(request)) return reply({ error: "Login required" }, 403);
   try {
     if (write) {
       const origin = request.headers.get("origin");

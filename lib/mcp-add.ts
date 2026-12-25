@@ -8,7 +8,8 @@ import {
   parseMcpImport,
   suggestFreeName,
 } from "./mcp-import";
-import { findWebPasswordField, resolvedConfigValues } from "./mcp-transport";
+import { isPrivateWebEnvName } from "../tsgw/secret-env/index";
+import { findPrivateWebEnvReference, resolvedConfigValues } from "./mcp-config-values";
 import type { PiSdkInternals } from "./pi-sdk-internals";
 import { isRecord } from "./is-record";
 
@@ -112,8 +113,8 @@ function chosenVariableNames(request: Pick<McpAddRequest, "values" | "secretRefe
  * `$NAME` references in an HTTP entry's header values and `oauth.clientSecret`,
  * which pi resolves from the whole `process.env` of the process connecting it,
  * for those names set there. A stdio entry's `env` stays on this computer, in
- * the process it starts, and is not counted. `PI_WEB_PASSWORD` is not counted
- * either: such an entry is refused outright.
+ * the process it starts, and is not counted. Entries referencing private Web
+ * variables are refused before host-variable confirmation.
  */
 export function mcpHostEnvNames(
   config: McpServerConfig,
@@ -124,7 +125,7 @@ export function mcpHostEnvNames(
   for (const { kind, value } of resolvedConfigValues(config)) {
     if (kind === "env" || internals.isCommandConfigValue(value)) continue;
     for (const name of internals.getConfigValueEnvVarNames(value)) {
-      if (name.toUpperCase() === "PI_WEB_PASSWORD") continue;
+      if (isPrivateWebEnvName(name.toUpperCase())) continue;
       if (environment[name] !== undefined && !names.includes(name)) names.push(name);
     }
   }
@@ -143,7 +144,7 @@ export function mcpHostEnvNames(
  *   secrets the user chose to read from a variable stored as `${NAME}`
  *   (`fields-incomplete`, with the importer's notes);
  * - the SDK's validator must accept the result (`server-invalid`), and it may
- *   not reference `PI_WEB_PASSWORD` (`web-password`);
+ *   not reference a private Web variable (`web-password`);
  * - a literal secret keeps it global (`secret-global-only`, with the fields):
  *   a project file is often committed;
  * - a non-pi paste whose headers or client secret read variables set on this
@@ -185,8 +186,9 @@ export function prepareMcpAdd(
   }
   const validated = internals.validateMcpServerConfig(name, filled.config);
   if (typeof validated === "string") return { ok: false, status: 409, reason: "server-invalid", error: validated, name };
-  if (findWebPasswordField(filled.config, internals)) {
-    return { ok: false, status: 409, reason: "web-password", error: `"${name}" references PI_WEB_PASSWORD, so Pi Web does not add it`, name };
+  const reference = findPrivateWebEnvReference(filled.config, internals);
+  if (reference) {
+    return { ok: false, status: 409, reason: "web-password", error: `"${name}" references ${reference.variable}, so Pi Web does not add it`, name };
   }
   if (request.scope === "project" && filled.secretPaths.length > 0) {
     return {

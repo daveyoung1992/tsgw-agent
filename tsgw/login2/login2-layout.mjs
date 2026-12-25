@@ -35,7 +35,10 @@ export async function checkPiPasswordControls(piPage) {
     { width: 800, height: 720 }, { width: 800, height: 600 }, { width: 390, height: 320 }]) {
     await piPage.setViewportSize(piViewport);
     const piSubmit = piPage.locator('form button[type="submit"]');
-    await piSubmit.scrollIntoViewIfNeeded();
+    // ResizeObserver updates the safe scroll area after the viewport and fonts settle.
+    // Wait for a stable hit target even when the empty form disables submission.
+    await piSubmit.evaluate(button => button.scrollIntoView({ block: "center", container: "nearest", behavior: "instant" }));
+    await piSubmit.hover({ trial: true, timeout: 5000 });
     const piResult = await piSubmit.evaluate((piButton) => {
       const piBox = piButton.getBoundingClientRect();
       const piHit = document.elementFromPoint(piBox.x + piBox.width / 2, piBox.y + piBox.height / 2);
@@ -104,7 +107,10 @@ export async function checkPiReferenceScan(piPage) {
     const piSvg = document.querySelector("[data-pi-scan] svg");
     const piCutout = document.querySelector("[data-pi-scan-cutout]");
     const piFrame = piSvg.getBoundingClientRect();
-    const piText = document.querySelector("[data-pi-status-text]").getBoundingClientRect();
+    // The title is still moving while the logo from the previous phase collapses.
+    const piStatus = document.querySelector("[data-pi-status-text]");
+    if (piStatus.parentElement.getAnimations({ subtree: true }).some(animation => animation.transitionProperty === "height")) return false;
+    const piText = piStatus.getBoundingClientRect();
     const piScale = piFrame.width / 400;
     const piLeft = piFrame.left + Number(piCutout.getAttribute("x")) * piScale;
     const piTop = piFrame.top + Number(piCutout.getAttribute("y")) * piScale;

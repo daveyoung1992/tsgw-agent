@@ -7,6 +7,7 @@ import type {
   SkillInstallInfo,
   SkillUpdateResult,
 } from "@/lib/api-types";
+import { withoutPrivateWebEnv } from "../tsgw/secret-env/index";
 import { errorMessage } from "./errors";
 
 const CHECK_TIMEOUT_MS = 15_000;
@@ -124,10 +125,9 @@ async function resolveGitTreeHash(install: SkillInstallInfo): Promise<string> {
   const folder = skillFolder(install.skillPath!);
   const gitDir = await mkdtemp(join(tmpdir(), "pi-web-skill-check-"));
 
+  const gitOptions = { timeout: GIT_CHECK_TIMEOUT_MS, env: withoutPrivateWebEnv() };
   try {
-    await execFileAsync("git", ["init", "--bare", gitDir], {
-      timeout: GIT_CHECK_TIMEOUT_MS,
-    });
+    await execFileAsync("git", ["init", "--bare", gitDir], gitOptions);
     await execFileAsync("git", [
       `--git-dir=${gitDir}`,
       "fetch",
@@ -136,13 +136,9 @@ async function resolveGitTreeHash(install: SkillInstallInfo): Promise<string> {
       "--no-tags",
       repository,
       ref,
-    ], { timeout: GIT_CHECK_TIMEOUT_MS });
+    ], gitOptions);
     const revision = folder ? `FETCH_HEAD:${folder}` : "FETCH_HEAD^{tree}";
-    const { stdout } = await execFileAsync(
-      "git",
-      [`--git-dir=${gitDir}`, "rev-parse", revision],
-      { timeout: GIT_CHECK_TIMEOUT_MS },
-    );
+    const { stdout } = await execFileAsync("git", [`--git-dir=${gitDir}`, "rev-parse", revision], gitOptions);
     const hash = stdout.trim();
     if (!/^[0-9a-f]{40}$/i.test(hash)) throw new Error("Invalid Git tree hash");
     return hash;

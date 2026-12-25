@@ -63,7 +63,7 @@ pi-web update [--check] # グローバル npm インストールを更新
 | `PI_WEB_ALLOWED_HOSTS` | 追加で許可するプロキシまたはカスタムホスト名。複数指定はカンマ区切りで完全一致 | 未設定 |
 | `PI_WEB_FRAME_ANCESTORS` | Pi Web を iframe に埋め込める他のオリジン。CSP のソース表記をカンマ区切りで指定（例：`https://portal.example`、`http://localhost:*`） | 同一オリジンのみ |
 | `PI_WEB_WORKTREE_BASE_SUFFIX` | 新しい worktree を作成するフォルダ名の末尾 | `-worktrees` |
-| `PI_WEB_PASSWORD` | ブラウザーのパスワードログインを有効化。API はユーザー名 `pi` の Basic Auth も利用可能 | 認証なし |
+| `PI_WEB_PASSWORD` | パスワードログインを有効化。API はセッション Cookie を使用。`PI_WEB_AUTH_MODE` は `password`、`oidc`、`both` に対応 | 認証なし |
 | `PI_WEB_IDLE_TIMEOUT_MS` | セッションのアイドルタイムアウト（ミリ秒、最大 `2147483647`）。`0` でアイドル時の終了を無効化。無効または範囲外の値はデフォルトを使用 | `600000`（10 分） |
 | `PI_WEB_SHUTDOWN_DEADLINE_MS` | セッションを閉じるとき、拡張機能が `session_shutdown` を処理するまでの猶予（ミリ秒、最大 `2147483647`）。過ぎるとセッションはそのまま破棄される。`0`、無効または範囲外の値はデフォルトを使用 | `5000`（5 秒） |
 | `PI_CODEMODE_MAX_WORKERS` | 同時に実行できる codemode スクリプト数に対する pi の上限。サーバー内のすべてのセッションとサブエージェントで共有。pi 自体のデフォルトは `2` で、未設定または空の場合 pi-web は `8` を設定。各スクリプトは最大 256 MB を使用可能 | `8` |

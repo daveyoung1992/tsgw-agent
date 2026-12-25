@@ -1,5 +1,13 @@
+export interface PiAccessAuth {
+  enabled: boolean;
+  authenticated: boolean;
+  passwordEnabled: boolean;
+  oidcEnabled: boolean;
+  oidcDisplayName: string;
+}
+
 export type PiAccessFailure =
-  | { kind: "invalid" | "failed" | "expired" }
+  | { kind: "invalid" | "failed" | "expired" | "oidc" }
   | { kind: "throttled"; seconds: number };
 
 export type PiAccessResult = { ok: true } | { ok: false; failure: PiAccessFailure };
@@ -7,17 +15,23 @@ export type PiAccessResult = { ok: true } | { ok: false; failure: PiAccessFailur
 /** Use the existing authentication contract; never infer login from animation. */
 export async function readPiAccessAuth(
   piSignal: AbortSignal, piOnSourceIp?: (piSourceIp: string) => void,
-): Promise<boolean> {
+): Promise<PiAccessAuth> {
   const piResponse = await fetch("/api/web-auth", {
     signal: piSignal, credentials: "same-origin", cache: "no-store", redirect: "error",
   });
   if (!piResponse.ok) throw new Error("Pi Web authentication status unavailable");
   const piState = await piResponse.json();
-  if (typeof piState.enabled !== "boolean" || typeof piState.authenticated !== "boolean") {
+  if (typeof piState?.enabled !== "boolean" || typeof piState.authenticated !== "boolean"
+    || typeof piState.passwordEnabled !== "boolean" || typeof piState.oidcEnabled !== "boolean"
+    || typeof piState.oidcDisplayName !== "string"
+    || (piState.enabled && !piState.passwordEnabled && !piState.oidcEnabled)) {
     throw new Error("Unexpected Pi Web authentication status");
   }
   piOnSourceIp?.(piResponse.headers.get("X-Pi-Source-IP") || "");
-  return !piState.enabled || piState.authenticated;
+  return {
+    ...piState, authenticated: !piState.enabled || piState.authenticated,
+    oidcDisplayName: piState.oidcEnabled ? piState.oidcDisplayName.trim() || "OIDC" : "",
+  };
 }
 
 export async function submitPiAccessPassword(piPassword: string, piSignal: AbortSignal): Promise<PiAccessResult> {
@@ -39,5 +53,5 @@ export async function submitPiAccessPassword(piPassword: string, piSignal: Abort
     return { ok: false, failure: { kind: "failed" } };
   }
   // Also verify that the browser actually received a valid session cookie.
-  return await readPiAccessAuth(piSignal) ? { ok: true } : { ok: false, failure: { kind: "failed" } };
+  return (await readPiAccessAuth(piSignal)).authenticated ? { ok: true } : { ok: false, failure: { kind: "failed" } };
 }

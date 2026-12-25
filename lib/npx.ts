@@ -17,8 +17,8 @@ export interface RunNpxResult {
 
 /**
  * What an `npx` child inherits: the host's environment without what belongs to
- * this server (`PORT`, `NODE_ENV`, `NEXT_*` and the `PI_WEB_PASSWORD` login
- * secret, as for project commands in ADR 0001). The package it runs is
+ * this server (`PORT`, `NODE_ENV`, `NEXT_*` and private Web variables, as for
+ * project commands in ADR 0001). The package it runs is
  * third-party code fetched from npm. Colors are off: the output is parsed.
  */
 export function npxEnvironment(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {

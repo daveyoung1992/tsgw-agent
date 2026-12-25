@@ -1,3 +1,4 @@
+import { validateWebAuthConfig } from "@/tsgw/oidc";
 import { configureHttpDispatcherFromSettings } from "@/lib/http-dispatcher";
 import { closeAllAgentEventStreams } from "@/lib/agent-event-stream";
 import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
@@ -9,6 +10,7 @@ export function registerNodeInstrumentation(): void {
   // uncaughtException loop, and a server whose launcher is gone shuts down.
   ignoreClosedOutput();
   exitWithLauncher();
+  validateWebAuthConfig();
   mergeCorsAllowedHosts();
 
   // Before any session can run a codemode script (lib/codemode-workers.ts).
@@ -38,7 +40,10 @@ export function registerNodeInstrumentation(): void {
   // it (bin/browser-opener.js), and the routes reuse Node's cached module.
   // A failure is left for the routes' own import to report.
   import("@earendil-works/pi-coding-agent").catch(() => {});
-  void import("@/lib/rpc-manager")
-    .then(({ initializeWakeups }) => initializeWakeups().ready())
-    .catch(error => console.error("[pi-web] Wakeup restoration failed", error));
+  const startup = import("@/lib/rpc-manager").then(({ initializeWakeups }) => initializeWakeups().ready());
+  void startup.catch(error => console.error("[pi-web] Wakeup restoration failed", error));
+  if (process.env.PI_WEB_HEALTH_SOCKET) {
+    void import("@/tsgw/health").then(({ startHealthSocket }) => startHealthSocket(startup))
+      .catch(() => console.error("[pi-web] Health socket unavailable"));
+  }
 }

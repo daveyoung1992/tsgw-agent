@@ -23,7 +23,6 @@ for (const w of [oldWeb, candidateWeb])
     const base = 'http://127.0.0.1:' + port,
       headers = {
         origin: base,
-        authorization: 'Basic ' + Buffer.from('pi:' + pass).toString('base64'),
         'content-type': 'application/json',
       };
     const web = spawn(
@@ -50,6 +49,11 @@ for (const w of [oldWeb, candidateWeb])
         if (x?.status === 401) break;
         await delay(100);
       }
+      const login = await fetch(base + '/api/web-auth', {
+        method: 'POST', headers, body: JSON.stringify({ password: pass }),
+      });
+      assert.equal(login.status, 200);
+      headers.cookie = login.headers.get('set-cookie').split(';')[0];
       const get = (path) => fetch(base + '/api/' + path, { headers });
       const create = await fetch(base + '/api/agent/new', {
         headers,

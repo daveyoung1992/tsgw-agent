@@ -1,4 +1,5 @@
 import { spawn } from "child_process";
+import { withoutPrivateWebEnv } from "../tsgw/secret-env/index";
 import { isIP } from "net";
 import { posix } from "path";
 
@@ -132,7 +133,7 @@ export function launchFileManager(
     : build(platform, target);
   if (!spec) return Promise.reject(new Error(`Unsupported platform: ${platform}`));
   return new Promise((resolve, reject) => {
-    const child = spawn(spec.command, spec.args, { detached: true, stdio: "ignore" });
+    const child = spawn(spec.command, spec.args, { detached: true, stdio: "ignore", env: withoutPrivateWebEnv() });
     // explorer.exe can exit with code 1 even on success, so only a failed spawn counts.
     child.once("error", reject);
     child.once("spawn", () => {

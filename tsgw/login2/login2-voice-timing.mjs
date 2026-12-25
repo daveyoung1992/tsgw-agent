@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as piDelay } from "node:timers/promises";
 import { installPiMediaFixture, piVoicePaths } from "./login2-media.mjs";
-import { startPiAccess } from "./login2-start.mjs";
+import { assertPasswordAuth, startPiAccess } from "./login2-start.mjs";
 
 async function piWaitForVoice(piPage, piName) {
   await piPage.waitForFunction((piName) => {
@@ -76,7 +76,7 @@ async function piCheckSpeechCompletion(piBrowser, piBase, piPassword) {
     assert.equal(piCalls.filter((piCall) => piCall.source.endsWith("/pi-connected.mp3")).length, 1);
     await piFinishVoice(piPage);
     await piPage.waitForURL(piDestination, { timeout: 60000 });
-    assert.deepEqual(await (await piContext.request.get(`${piBase}/api/web-auth`)).json(), { enabled: true, authenticated: true });
+    assertPasswordAuth(await (await piContext.request.get(`${piBase}/api/web-auth`)).json(), true);
   } finally { await piContext.close(); }
 }
 
@@ -104,7 +104,7 @@ async function piCheckDegradedSpeech(piBrowser, piBase, piPassword, piMode) {
         "Muting releases voice waiting without enabling/retrying later phase cues");
     }
     await piPage.waitForURL(`${piBase}/?pi-login2-e2e=${piMode}`, { timeout: 60000 });
-    assert.deepEqual(await (await piContext.request.get(`${piBase}/api/web-auth`)).json(), { enabled: true, authenticated: true },
+    assertPasswordAuth(await (await piContext.request.get(`${piBase}/api/web-auth`)).json(), true,
       `${piMode} speech cannot trap or bypass real password authentication`);
   } finally { await piContext.close(); }
 }

@@ -123,6 +123,7 @@ async function stop() {
     clearTimeout(deadline);
   }
 }
+let sessionCookie;
 async function open(width) {
   const ctx = await browser.newContext({ viewport: { width, height: 860 } });
   const auth = await ctx.request.post(base + '/api/web-auth', {
@@ -130,6 +131,9 @@ async function open(width) {
     data: { [passwordKey]: secret },
   });
   assert.equal(auth.status(), 200);
+  const session = (await ctx.cookies(base)).find(cookie => cookie.name === 'pi_web_session');
+  assert.ok(session?.httpOnly);
+  sessionCookie = session.name + '=' + session.value;
   const page = (current = await ctx.newPage());
   page.setDefaultTimeout(12000);
   page.on('pageerror', (e) => console.error(e.message));
@@ -153,7 +157,7 @@ async function api(action, params = {}) {
       origin: base,
       'x-pi-cron': '1',
       'content-type': 'application/json',
-      authorization: 'Basic ' + Buffer.from('pi:' + secret).toString('base64'),
+      cookie: sessionCookie,
     },
     body: action ? JSON.stringify({ action, requestId: randomUUID(), ...params }) : undefined,
   });

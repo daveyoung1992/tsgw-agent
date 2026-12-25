@@ -4,6 +4,7 @@ import { readFile } from "fs/promises";
 import { homedir } from "os";
 import type { IPty } from "node-pty";
 import { getPowerShellConfig } from "@earendil-works/pi-coding-agent";
+import { isPrivateWebEnvName, withoutPrivateWebEnv } from "../tsgw/secret-env/index";
 import { samePath } from "./paths";
 import type { DebugServerGlobal } from "./debug-types";
 
@@ -58,7 +59,7 @@ async function runsForegroundProgram(shellPid: number): Promise<boolean> {
     // Not Linux.
   }
   return new Promise((resolve) => {
-    execFile("ps", ["-o", "tpgid=", "-p", String(shellPid)], { timeout: 5000 }, (error, stdout) => resolve(!error && foreign(Number(stdout.trim()))));
+    execFile("ps", ["-o", "tpgid=", "-p", String(shellPid)], { timeout: 5000, env: withoutPrivateWebEnv() }, (error, stdout) => resolve(!error && foreign(Number(stdout.trim()))));
   });
 }
 
@@ -78,16 +79,15 @@ function registry(): Map<string, TerminalRecord> {
   return globalThis.__piWebTerminals;
 }
 
-/** A new terminal's environment: the server's own, without the web login password, as a UTF-8 color terminal. */
+/** A new terminal inherits the server's non-private environment and UTF-8 color settings. */
 export function shellEnvironment(
   processEnv: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(processEnv)) {
-    // The browser login password guards this server, not the shells it starts.
     const comparableKey = platform === "win32" ? key.toUpperCase() : key;
-    if (value !== undefined && comparableKey !== "PI_WEB_PASSWORD") env[key] = value;
+    if (value !== undefined && !isPrivateWebEnvName(comparableKey)) env[key] = value;
   }
   env.TERM = "xterm-256color";
   env.COLORTERM = "truecolor";

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { safeLoginDestination } from "@/lib/login-destination";
-import { readPiAccessAuth, submitPiAccessPassword, type PiAccessFailure } from "./pi-access-auth";
+import { safeLoginDestination } from "./login-navigation";
+import { readPiAccessAuth, submitPiAccessPassword, type PiAccessAuth, type PiAccessFailure } from "./pi-access-auth";
 import type { PiAccessPhase } from "./PiAccessScene";
 import { preloadPiAccessVoices } from "./pi-access-voices";
+
+const piMotionQuery = "(prefers-reduced-motion: reduce)";
 
 const piTimedPhases: Partial<Record<PiAccessPhase, { next: PiAccessPhase; delay: number }>> = {
   intro: { next: "wash", delay: 3400 },
@@ -14,44 +16,34 @@ const piTimedPhases: Partial<Record<PiAccessPhase, { next: PiAccessPhase; delay:
   welcome: { next: "handoff", delay: 3900 },
 };
 
-function getPiAccessDestination(): string {
-  const piDestination = safeLoginDestination(new URLSearchParams(window.location.search).get("next"), window.location.origin);
-  const piUrl = new URL(piDestination, window.location.origin);
-  // Avoid replay/redirect loops when someone supplied a login page as next.
-  return /^\/login(?:2)?(?:\/|$)/.test(piUrl.pathname) ? "/" : piDestination;
-}
-
 export function usePiAccess() {
   const [piPhase, setPiPhase] = useState<PiAccessPhase>("checking");
   const [piBusy, setPiBusy] = useState(false);
-  const [piAuthenticated, setPiAuthenticated] = useState(false);
+  const [piAuth, setPiAuth] = useState<PiAccessAuth | null>(null);
   const [piSourceIp, setPiSourceIp] = useState("");
   const [piFailure, setPiFailure] = useState<PiAccessFailure | null>(null);
   const [piFallbackHref, setPiFallbackHref] = useState("/login");
   const piAudioRef = useRef<HTMLAudioElement>(null);
   const piStartedRef = useRef(false);
-  const piDestinationRef = useRef("/");
+  const [piDestination, setPiDestination] = useState("/");
   const piClassicHrefRef = useRef("/login");
   const piPendingRef = useRef<AbortController | null>(null);
   const piMountedRef = useRef(false);
   const piSubmittingRef = useRef(false);
   const piAuthenticatedRef = useRef(false);
-  const piReducedMotionRef = useRef(false);
 
   useEffect(() => {
     piMountedRef.current = true;
     const piController = new AbortController();
     piPendingRef.current = piController;
-    const piDestination = getPiAccessDestination();
-    piDestinationRef.current = piDestination;
-    const piUrl = new URL(piDestination, window.location.origin);
-    const piClassicHref = "/login?" + new URLSearchParams({ next: piUrl.pathname + piUrl.search + piUrl.hash });
+    const params = new URLSearchParams(window.location.search);
+    const next = safeLoginDestination(params.get("next"), window.location.origin);
+    setPiDestination(next);
+    const piClassicHref = "/login?" + new URLSearchParams({ next });
     piClassicHrefRef.current = piClassicHref;
     setPiFallbackHref(piClassicHref);
-    const piMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    piReducedMotionRef.current = piMotion.matches;
+    const piMotion = window.matchMedia(piMotionQuery);
     const piMotionChange = () => {
-      piReducedMotionRef.current = piMotion.matches;
       if (piMotion.matches) {
         setPiPhase((piCurrent) => {
           if (piCurrent === "checking" || piCurrent === "ready") return piCurrent;
@@ -67,15 +59,14 @@ export function usePiAccess() {
         if (!piController.signal.aborted) setPiSourceIp(piIp);
       }),
       preloadPiAccessVoices(piController.signal),
-    ]).then(([piAuthenticated]) => {
+    ]).then(([auth]) => {
       if (piController.signal.aborted) return;
-      if (piAuthenticated) {
-        piAuthenticatedRef.current = true;
-        setPiAuthenticated(true);
-      }
+      piAuthenticatedRef.current = auth.authenticated;
+      setPiAuth(auth);
+      if (params.get("error") === "oidc") setPiFailure({ kind: "oidc" });
       setPiPhase("ready");
     }).catch(() => {
-      if (piPendingRef.current === piController) window.location.replace(piClassicHref);
+      if (piPendingRef.current === piController) setPiFailure({ kind: "failed" });
     }).finally(() => {
       window.clearTimeout(piTimeout);
       if (piPendingRef.current === piController) piPendingRef.current = null;
@@ -93,7 +84,7 @@ export function usePiAccess() {
   useEffect(() => {
     if (piPhase === "handoff") {
       const piTimer = window.setTimeout(() => {
-        if (piAuthenticatedRef.current) window.location.replace(piDestinationRef.current);
+        if (piAuthenticatedRef.current) window.location.replace(piDestination);
       }, 780);
       return () => window.clearTimeout(piTimer);
     }
@@ -113,7 +104,7 @@ export function usePiAccess() {
     };
     piTimer = window.setTimeout(piAdvance, piStep.delay);
     return () => window.clearTimeout(piTimer);
-  }, [piPhase]);
+  }, [piPhase, piDestination]);
 
   const piStart = useCallback(() => {
     if (!piMountedRef.current || piPhase !== "ready" || piStartedRef.current) return;
@@ -121,8 +112,9 @@ export function usePiAccess() {
     // The ready screen already owns the connected clip. Start it synchronously
     // inside the trusted gesture, not later in a React effect.
     const piAudio = piAudioRef.current;
-    if (!piReducedMotionRef.current && piAudio && !piAudio.muted) void piAudio.play().catch(() => {});
-    setPiPhase(piReducedMotionRef.current ? "password" : "intro");
+    const reduced = window.matchMedia(piMotionQuery).matches;
+    if (!reduced && piAudio && !piAudio.muted) void piAudio.play().catch(() => {});
+    setPiPhase(reduced ? "password" : "intro");
   }, [piPhase]);
 
   useEffect(() => {
@@ -147,7 +139,8 @@ export function usePiAccess() {
   }, [piPhase, piStart]);
 
   const piSubmit = useCallback(async (piPassword: string): Promise<boolean> => {
-    if (!piMountedRef.current || piSubmittingRef.current || piPhase !== "password") return false;
+    if (!piMountedRef.current || piSubmittingRef.current || piPhase !== "password" || !piAuth) return false;
+    if (!piAuth.authenticated && (!piAuth.passwordEnabled || !piPassword)) return false;
     piSubmittingRef.current = true;
     const piController = new AbortController();
     piPendingRef.current = piController;
@@ -155,21 +148,23 @@ export function usePiAccess() {
     setPiBusy(true);
     setPiFailure(null);
     try {
-      const piResult = piAuthenticatedRef.current
-        ? { ok: await readPiAccessAuth(piController.signal), failure: { kind: "expired" as const } }
+      const refreshed = piAuth.authenticated ? await readPiAccessAuth(piController.signal) : null;
+      const piResult = refreshed
+        ? { ok: refreshed.authenticated, failure: { kind: "expired" as const } }
         : await submitPiAccessPassword(piPassword, piController.signal);
       if (piPendingRef.current !== piController) return false;
       if (piController.signal.aborted) throw new Error("Pi Web login timed out");
       if (!piResult.ok) {
         piAuthenticatedRef.current = false;
-        setPiAuthenticated(false);
+        if (refreshed) setPiAuth(refreshed);
         setPiFallbackHref(piClassicHrefRef.current);
         setPiFailure(piResult.failure);
         return false;
       }
       piAuthenticatedRef.current = true;
-      setPiFallbackHref(piDestinationRef.current);
-      if (piReducedMotionRef.current) window.location.replace(piDestinationRef.current);
+      setPiFallbackHref(piDestination);
+      // A media change event can arrive after a fast login response.
+      if (window.matchMedia(piMotionQuery).matches) window.location.replace(piDestination);
       else setPiPhase("request");
       return true;
     } catch {
@@ -183,7 +178,7 @@ export function usePiAccess() {
         setPiBusy(false);
       }
     }
-  }, [piPhase]);
+  }, [piPhase, piAuth, piDestination]);
 
-  return { piPhase, piBusy, piFailure, piFallbackHref, piSubmit, piSourceIp, piAuthenticated, piAudioRef, piStart };
+  return { piPhase, piBusy, piFailure, piFallbackHref, piSubmit, piSourceIp, piAuth, piDestination, piAudioRef, piStart };
 }
