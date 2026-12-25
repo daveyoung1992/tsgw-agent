@@ -74,7 +74,9 @@ try {
   // dependencies on build-only packages fail before publication.
   if (process.platform !== "win32") {
     execFileSync(process.execPath, [fileURLToPath(new URL("./oidc-e2e.mjs", import.meta.url))], {
-      cwd: installed, env, stdio: "inherit", timeout: 120000,
+      cwd: installed, stdio: "inherit", timeout: 120000,
+      // Resolve in the parent, before the child switches to a clean HOME/XDG cache.
+      env: { ...env, PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: chromium.executablePath() },
     });
   }
   const probe = createServer();
